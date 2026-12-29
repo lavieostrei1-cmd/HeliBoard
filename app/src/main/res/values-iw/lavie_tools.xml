@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chatgpt">פתיחת ChatGPT</string>
+    <string name="translate">פתיחת Google Translate</string>
+    <string name="lavie_tool_unavailable">לא נמצאה אפליקציה או דפדפן מתאימים.</string>
+</resources>
