@@ -25,8 +25,10 @@ public final class HebrewTouchProfileStore {
             if (app==null) app=context;
             if(Build.VERSION.SDK_INT>=24) {
                 UserManager user=(UserManager)app.getSystemService(Context.USER_SERVICE);
-                if(user==null||!user.isUserUnlocked()) return null;
-                app=app.createCredentialProtectedStorageContext();
+                // The ordinary application context is credential-protected.
+                // Android has no public reverse of createDeviceProtectedStorageContext.
+                // Fail closed if an unusual process/context uses device storage.
+                if(user==null||!user.isUserUnlocked()||app.isDeviceProtectedStorage()) return null;
             }
             return app==null?null:app.getSharedPreferences(PREFS,Context.MODE_PRIVATE);
         } catch (IllegalStateException|SecurityException e) { return null; }

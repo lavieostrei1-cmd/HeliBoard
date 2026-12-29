@@ -44,6 +44,12 @@ public class HebrewTouchDecoderTest {
         decoder.setGeometry(g);
         Geometry t=key(g,'ת');
         require(decoder.decode('ת',t.x,t.y,"כתב",true,null)=='ת',"deliberate center tap");
+        Geometry tsadi=key(g,'ץ');
+        require(decoder.decode('ץ',t.x+.53f,t.y,"כתב",true,null)=='ת',"adjacent final-letter boundary");
+        require(decoder.decode('ץ',tsadi.x,tsadi.y,"כתב",true,null)=='ץ',"intentional final letter");
+        decoder.decode('ץ',t.x+.56f,t.y,"כתב",true,null);
+        require((decoder.alternative(0)=='ת'||decoder.alternative(1)=='ת') &&
+                (decoder.alternative(0)=='ץ'||decoder.alternative(1)=='ץ'),"ambiguous pair retained");
         require(decoder.decode('ת',t.x+.48f,t.y,"",true,null)=='ת',"empty prefix");
         require(decoder.decode('ת',t.x+.48f,t.y,"aב",true,null)=='ת',"mixed prefix");
         require(decoder.decode('ת',Float.NaN,t.y,"כתב",true,null)=='ת',"invalid point");

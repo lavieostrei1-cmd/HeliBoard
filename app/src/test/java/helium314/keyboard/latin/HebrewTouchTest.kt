@@ -25,6 +25,15 @@ class HebrewTouchTest {
         assertEquals('ץ'.code, decoder.decode('ץ'.code, Float.NaN, 0f, "כתב", true, null))
     }
 
+    @Test fun contextualBoundaryCorrectionKeepsIntentionalFinalLetter() {
+        // Synthetic physical boundary: precise ץ remains ץ, a marginal tap
+        // consistent with the prefix can be decoded as ת.
+        assertEquals('ת'.code, decoder.decode('ץ'.code, .53f, 0f, "כתב", true, null))
+        assertEquals('ץ'.code, decoder.decode('ץ'.code, 1f, 0f, "כתב", true, null))
+        decoder.decode('ץ'.code, .56f, 0f, "כתב", true, null)
+        assertTrue(setOf(decoder.alternative(0), decoder.alternative(1)).containsAll(listOf('ת'.code, 'ץ'.code)))
+    }
+
     @Test fun aggregatesAreBoundedAndResettable() {
         val profiles = HebrewTouchProfiles()
         repeat(11) { decoder.observeConfirmed('ת'.code, .2f, 0f) }
