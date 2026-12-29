@@ -2,6 +2,9 @@
 package helium314.keyboard.latin.utils
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import android.content.SharedPreferences
 import android.view.View
 import android.view.ViewConfiguration
@@ -95,6 +98,7 @@ fun getCodeForToolbarKey(key: ToolbarKey) = Settings.getInstance().getCustomTool
     SPLIT -> KeyCode.SPLIT_LAYOUT
     FLOATING -> KeyCode.TOGGLE_FLOATING_WINDOW
     BACKGROUND_GATHERING -> KeyCode.BACKGROUND_GATHERING
+    CHATGPT, TRANSLATE -> KeyCode.UNSPECIFIED // launched only by explicit toolbar tap
 }
 
 fun getCodeForToolbarKeyLongClick(key: ToolbarKey) = Settings.getInstance().getCustomToolbarLongpressCode(key) ?: when (key) {
@@ -121,7 +125,7 @@ fun getCodeForToolbarKeyLongClick(key: ToolbarKey) = Settings.getInstance().getC
 enum class ToolbarKey {
     VOICE, CLIPBOARD, NUMPAD, DPAD, UNDO, REDO, SETTINGS, SELECT_ALL, SELECT_WORD, COPY, CUT, PASTE, ONE_HANDED, FLOATING, SPLIT,
     INCOGNITO, AUTOCORRECT, CLEAR_CLIPBOARD, CLOSE_HISTORY, EMOJI, LEFT, RIGHT, UP, DOWN, WORD_LEFT, WORD_RIGHT,
-    PAGE_UP, PAGE_DOWN, FULL_LEFT, FULL_RIGHT, PAGE_START, PAGE_END, BACKGROUND_GATHERING
+    PAGE_UP, PAGE_DOWN, FULL_LEFT, FULL_RIGHT, PAGE_START, PAGE_END, BACKGROUND_GATHERING, CHATGPT, TRANSLATE
 }
 
 enum class ToolbarMode {
@@ -131,14 +135,14 @@ enum class ToolbarMode {
 val toolbarKeyStrings = entries.associateWithTo(EnumMap(ToolbarKey::class.java)) { it.toString().lowercase(Locale.US) }
 
 val defaultToolbarPref by lazy {
-    val default = listOf(SETTINGS, VOICE, CLIPBOARD, UNDO, REDO, SELECT_WORD, COPY, PASTE, LEFT, RIGHT)
+    val default = listOf(CHATGPT, TRANSLATE, CLIPBOARD, SETTINGS, VOICE, UNDO, REDO, SELECT_WORD, COPY, PASTE, LEFT, RIGHT)
     val others = entries.filterNot { it in default || it == CLOSE_HISTORY }
     default.joinToString(Separators.ENTRY) { it.name + Separators.KV + true } + Separators.ENTRY +
             others.joinToString(Separators.ENTRY) { it.name + Separators.KV + false }
 }
 
 val defaultPinnedToolbarPref = entries.filterNot { it == CLOSE_HISTORY }.joinToString(Separators.ENTRY) {
-    it.name + Separators.KV + false
+    it.name + Separators.KV + (it == CHATGPT || it == CLIPBOARD)
 }
 
 val defaultClipboardToolbarPref by lazy {
@@ -252,9 +256,34 @@ fun clearCustomToolbarKeyCodes() {
 
 fun onClickToolbarKey(view: View, onCodeInput: (Int) -> Unit) {
     AudioAndHapticFeedbackManager.getInstance().performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, view, HapticEvent.KEY_PRESS)
-    val code = getCodeForToolbarKey(view.tag as ToolbarKey)
+    val key = view.tag as ToolbarKey
+    when (key) {
+        CHATGPT -> {
+            launchExternalTool(view.context, "com.openai.chatgpt", "https://chatgpt.com/")
+            return
+        }
+        TRANSLATE -> {
+            launchExternalTool(view.context, "com.google.android.apps.translate", "https://translate.google.com/?sl=auto&tl=en")
+            return
+        }
+        else -> Unit
+    }
+    val code = getCodeForToolbarKey(key)
     if (code != KeyCode.UNSPECIFIED) {
         onCodeInput(code)
+    }
+}
+
+// Do not attach typed text, clipboard contents or screen data to these shortcuts.
+private fun launchExternalTool(context: Context, packageName: String, fallbackUrl: String) {
+    val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
+    if (launchIntent != null && runCatching {
+        context.startActivity(launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }.isSuccess) return
+    val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    if (runCatching { context.startActivity(browserIntent) }.isFailure) {
+        Toast.makeText(context, R.string.lavie_tool_unavailable, Toast.LENGTH_SHORT).show()
     }
 }
 
