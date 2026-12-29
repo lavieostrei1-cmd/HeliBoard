@@ -39,7 +39,7 @@ test splits are for evaluation only. See tools/lavie-type/build_hebrew_lexicon.p
 
 App code remains under its existing GPL-3.0 and other applicable notices.
 
-The generated HebrewTouchWeights.java numeric model weights are also distributed
+The generated HebrewTouchWeights.java and HebrewLstmWeights.java numeric model weights are also distributed
 under CC BY-SA 4.0, trained on the same two pinned public training corpora plus
 synthetic touch points. See tools/lavie-type/TOUCH_DECODER.md and
-tools/lavie-type/train_touch_models.py for training and evaluation.
+tools/lavie-type/train_touch_models.py and benchmark_neural_context.py for training and evaluation.

@@ -96,7 +96,7 @@ packaged in the APK or committed.
 ```sh
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python tools/lavie-type/train_touch_models.py --data /tmp/touch-data --prefixes /tmp/touch-prefixes.tsv
 mkdir -p /tmp/touch-test
-javac -encoding UTF-8 -d /tmp/touch-test app/src/main/java/helium314/keyboard/latin/touch/HebrewTouchWeights.java app/src/main/java/helium314/keyboard/latin/touch/HebrewTouchDecoder.java tools/lavie-type/test/HebrewTouchDecoderTest.java
+javac -encoding UTF-8 -d /tmp/touch-test app/src/main/java/helium314/keyboard/latin/touch/HebrewTouchWeights.java app/src/main/java/helium314/keyboard/latin/touch/HebrewTouchDecoder.java app/src/main/java/helium314/keyboard/latin/touch/HebrewLongContext.java app/src/main/java/helium314/keyboard/latin/touch/HebrewLstmWeights.java app/src/main/java/helium314/keyboard/latin/touch/HebrewTouchProfiles.java tools/lavie-type/test/HebrewTouchDecoderTest.java
 java -cp /tmp/touch-test HebrewTouchDecoderTest /tmp/touch-prefixes.tsv
 ```
 
@@ -145,3 +145,60 @@ HebrewTouchProfilesTest.java in the javac command above, then run
 `java -cp /tmp/touch-test HebrewTouchProfilesTest`. The extended
 HebrewTouchDecoderTest uses the same public held-out prefixes for the cold/restored
 comparison.
+
+## Experiment 3: learned recurrent sentence context
+
+Compared a 24-unit LSTM (5,075 parameters) and a tiny single-head causal
+Transformer-style attention block (3,211 parameters) with the existing 32-unit
+prefix MLP, using exactly the same 486,990 training characters, 14 epochs for
+both candidate models, separate dev and held-out test splits. Inputs are twelve
+characters including word boundaries; dev/test score eligible prefix positions
+(after two letters), not private text. NumPy backpropagation was checked via
+finite differences for both networks (max absolute gradient error <0.0002 on
+the checked parameters). An initial 120,000-sample/6-epoch budget underperformed
+the older MLP; the full-budget comparison was therefore run.
+
+| Prior | Dev top 3 / NLL | Held-out top 3 / NLL |
+| --- | ---: | ---: |
+| Existing 4-character prefix MLP | 58.14% / 2.2884 | 58.85% / 2.2815 |
+| 12-character LSTM | 60.33% / 2.2220 | 59.27% / 2.2454 |
+| 12-character tiny attention | 55.51% / 2.3702 | 55.32% / 2.4006 |
+
+LSTM wins dev and test among these trained candidates, but the gain is modest.
+Java LSTM export matched NumPy on a known vector (max absolute logit difference
+<0.000001). The development-set synthetic touch comparison selected 50/50
+MLP/LSTM logits, not a replacement. It preserves the same Gaussian spatial
+likelihood, clipped language odds, native context, confidence gate and
+literal-centered protection. On the independent simulated held-out taps with
+the actual guarded Java entry point, the blend was:
+
+| Profile | Existing MLP | Guarded MLP+LSTM |
+| --- | ---: | ---: |
+| Centered | 93.891% | 93.928% |
+| Left shifted | 93.600% | 93.652% |
+| Right shifted | 93.898% | 94.025% |
+
+Net 58 additional correct letters out of 80,436 simulated taps; wrong overrides
+of correct literal letters 127 → 122. Integrated guarded function host warmed
+p95 51.29/52.66/54.30 microseconds, including inference where invoked but excluding
+Android dispatch and native suggestions. This is NOT a OnePlus benchmark.
+Actual integration reads only the IME's existing last committed word and two
+older words from cached NgramContext, not new editor reads. If context is absent
+and prefix short, or tap is clearly centered, it stays on the smaller prior.
+No new persistent text copy or network. Model state is cleared after inference.
+No claim that long sentences are understood; twelve characters and native
+word context are bounded. LSTM is implemented on CPU in direct Java rather than
+adding LiteRT; no device comparison with NPU/LiteRT yet.
+
+Reproduce with the six source files and previously described setup:
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python tools/lavie-type/benchmark_neural_context.py --data /tmp/touch-data --samples 500000 --epochs 14 --java-lstm app/src/main/java/helium314/keyboard/latin/touch/HebrewLstmWeights.java --fixtures-dir /tmp/touch-fixtures
+# Use the same javac command above, adding HebrewLongContextTest.java and HebrewTouchProfilesTest.java.
+java -cp /tmp/touch-test HebrewLongContextTest /tmp/touch-fixtures/actual-context-dev.tsv
+java -cp /tmp/touch-test HebrewLongContextTest /tmp/touch-fixtures/actual-context-test.tsv
+```
+
+Physical `ץ` near the `ת` boundary after prefix `כתב` is covered by a
+standalone and JVM regression case; a deliberate center `ץ` remains `ץ`.
+The source-only tests passed on the host. Android full test suite/device A/B
+still outstanding; no merge.

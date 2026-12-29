@@ -35,6 +35,7 @@ public final class HebrewTouchDecoder {
     private final int[] alternatives = new int[3];
     private final float[] alternativeScores = new float[3];
     private Geometry[] keys = new Geometry[0];
+    private HebrewLongContext longContext;
     private int globalCount;
     private float globalX, globalY;
 
@@ -61,6 +62,7 @@ public final class HebrewTouchDecoder {
         globalCount=0;
         globalX=globalY=0;
         clearCandidates();
+        if(longContext!=null)longContext.clear();
     }
 
     public void clearCandidates() {
@@ -221,18 +223,53 @@ public final class HebrewTouchDecoder {
         return decodeForBenchmark(literal,touchX,touchY,prefix,fast,contextPrior,false,true);
     }
 
+    /**
+     * Long-prior fusion only for ambiguous taps with useful context.
+     * Previous words come from the existing editor state, not a new text store.
+     */
+    public int decodeWithLongContext(int literal,float x,float y,String prefix,boolean fast,
+                                     float[] contextPrior,CharSequence previous,CharSequence older,CharSequence oldest) {
+        Geometry key=find(literal);
+        if(key==null || key.width<=0 || key.height<=0 || !finite(x) || !finite(y) || !isHebrewWord(prefix)
+                || prefix.length()<2 || (!HebrewLongContext.plain(previous) && prefix.length()<5)
+                || (Math.abs((x-key.x)/key.width)<=.30f && Math.abs((y-key.y)/key.height)<=.30f))
+            return decode(literal,x,y,prefix,fast,contextPrior);
+        if(longContext==null)longContext=new HebrewLongContext();
+        try {
+            float[] learned=longContext.infer(prefix,previous,older,oldest);
+            // A development-set comparison selected 50/50 fusion; retain the
+            // existing conservative score caps, native confidence and literal.
+            return decodeWithPrior(literal,x,y,prefix,fast,contextPrior,false,true,learned,.5f);
+        } finally {
+            longContext.clear();
+        }
+    }
+
     // Supports measured comparisons with a Gaussian spatial-only baseline.
     public int decodeForBenchmark(int literal,float touchX,float touchY,String prefix,boolean fast,
                                   float[] contextPrior,boolean useNeuralSpatial,boolean useLanguage) {
+        return decodeWithPrior(literal,touchX,touchY,prefix,fast,contextPrior,useNeuralSpatial,useLanguage,null,0);
+    }
+
+    public int decodeWithPrior(int literal,float touchX,float touchY,String prefix,boolean fast,
+                               float[] contextPrior,boolean useNeuralSpatial,boolean useLanguage,
+                               float[] externalLogits,float blend) {
         clearCandidates();
         Geometry original=find(literal);
         if (original==null || !isHebrew(literal) || !isHebrewWord(prefix) || prefix.length()<2
                 || !finite(touchX) || !finite(touchY)
                 || original.width<=0 || original.height<=0) return literal;
-        if(useLanguage) language(prefix);
         int li=literal-FIRST;
         float rawX=(touchX-original.x)/original.width, rawY=(touchY-original.y)/original.height;
         if(Math.abs(rawX)<=.30f && Math.abs(rawY)<=.30f) {rank(literal,0);return literal;}
+        if(useLanguage) {
+            language(prefix);
+            if(externalLogits!=null && externalLogits.length==LETTERS) {
+                float w=clip(blend,0,1);
+                for(int c=0;c<LETTERS;c++)
+                    if(finite(externalLogits[c])) logits[c]=(1-w)*logits[c]+w*externalLogits[c];
+            }
+        }
         float literalScore=Float.NEGATIVE_INFINITY;
         int best=literal;
         float bestScore=Float.NEGATIVE_INFINITY;

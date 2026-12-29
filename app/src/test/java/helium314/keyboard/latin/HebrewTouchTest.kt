@@ -3,6 +3,7 @@ package helium314.keyboard.latin
 
 import helium314.keyboard.latin.touch.HebrewTouchDecoder
 import helium314.keyboard.latin.touch.HebrewTouchProfiles
+import helium314.keyboard.latin.touch.HebrewLongContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -50,6 +51,21 @@ class HebrewTouchTest {
         assertEquals(stored, other.diskRecord())
         other.clear()
         assertFalse(other.restore("a", decoder))
+    }
+
+    @Test fun longContextMatchesExportAndLeavesIntentionalTapAlone() {
+        val model = HebrewLongContext()
+        val tokens = IntArray(12) { 28 }
+        tokens[8] = 'כ'.code - 'א'.code
+        tokens[9] = 'ת'.code - 'א'.code
+        tokens[10] = 'ב'.code - 'א'.code
+        tokens[11] = 27
+        val logits = model.inferTokens(tokens)
+        assertEquals(1.3483478f, logits[0], 0.0001f)
+        assertEquals(1.7127712f, logits[1], 0.0001f)
+        model.clear()
+        assertEquals('ץ'.code, decoder.decodeWithLongContext(
+            'ץ'.code, 1f, 0f, "כתב", true, null, "אני", "היום", null))
     }
 
     @Test fun resetRemovesLearnedTransientState() {

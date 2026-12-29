@@ -252,7 +252,20 @@ public final class InputLogic {
             }
         }
         final long gap = SystemClock.uptimeMillis() - mLastKeyTime;
-        return mHebrewTouchDecoder.decode(literal, x, y, prefix, gap > 0 && gap < 180, mHebrewTouchPrior);
+        // Reuse the IME's existing last committed word and its n-gram context.
+        // Do not read the editor again on the tap thread or retain another text copy.
+        CharSequence previous = null, older = null, oldest = null;
+        LastComposedWord last = mLastComposedWord;
+        if (last != LastComposedWord.NOT_A_COMPOSED_WORD && !mJustRevertedACommit
+                && (" ".equals(last.mSeparatorString) || LastComposedWord.NOT_A_SEPARATOR.equals(last.mSeparatorString))) {
+            previous = last.mCommittedWord;
+            if (last.mNgramContext != null) {
+                older = last.mNgramContext.getNthPrevWord(1);
+                oldest = last.mNgramContext.getNthPrevWord(2);
+            }
+        }
+        return mHebrewTouchDecoder.decodeWithLongContext(literal, x, y, prefix, gap > 0 && gap < 180,
+                mHebrewTouchPrior, previous, older, oldest);
     }
 
     /** Learn only from an explicit same-length picked correction of at most one letter. */
