@@ -40,7 +40,22 @@ jobs:
           path: app/build/outputs/apk/debug/*-debug*.apk
 
       - name: Test Hebrew dictionary encoder
-        run: ./gradlew testRunTestsUnitTest --tests helium314.keyboard.latin.DictionaryTest
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew :app:tasks --all --console=plain | tee /tmp/lavie-gradle-tasks.txt
+          task=""
+          for candidate in testRunTestsUnitTest testDebugUnitTest testDebugNoMinifyUnitTest; do
+            if grep -Eq "^(:app:)?${candidate}([[:space:]]|$)" /tmp/lavie-gradle-tasks.txt; then
+              task="$candidate"
+              break
+            fi
+          done
+          if [ -z "$task" ]; then
+            echo "::error::No supported Android unit-test task found; inspect task listing above."
+            exit 1
+          fi
+          ./gradlew ":app:$task" --tests helium314.keyboard.latin.DictionaryTest
 
       - name: Archive reports for failed job
         uses: actions/upload-artifact@v4
