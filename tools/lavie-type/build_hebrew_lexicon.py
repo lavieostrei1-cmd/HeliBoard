@@ -18,6 +18,8 @@ ROOT = Path(__file__).resolve().parents[2]
 WORDFREQ = "b68a4d94dbda037255c3992d4c3ae7250ac6a67aedcf90246afc020681a462e5"
 TRAIN = "29b143ddbbad01d119c721868de534fbad0a56da3fa0dbbc40d55eac64c71b9e"
 TEST = "57af21391a7e031d1581256fa5dc3fd7b97de81356ff782e613705ae5ac52e07"
+KNESSET_TRAIN = "0f79ee553b5314e4c603ebbcef08e2f8a41280ab805860a48aa56d56ceda986c"
+KNESSET_TEST = "9f646c1af22f58ca404be2be92481b3395683dfcb6d8cc31dbb4a530a6d3bd55"
 FINALS = frozenset("ךםןףץ")
 WORD = re.compile(r"[א-ת]{1,32}\Z")
 # Match Hebrew surface words; punctuation or other scripts terminate a context.
@@ -77,13 +79,16 @@ def collect_pairs(path, words):
                 counts[left][right] += 1
     return counts
 
-def build(freq_path, train_path, seed_path, limit=20000):
+def build(freq_path, train_path, seed_path, limit=20000, extra_train_paths=()):
     seed_words, seed_grams = load_seed(seed_path)
     words = load_frequencies(freq_path, limit)
     for word, score in seed_words.items():
         # Keep the initial hand-written vocabulary but use corpus rank when present.
         words.setdefault(word, min(75, score))
     counts = collect_pairs(train_path, words)
+    for path in extra_train_paths:
+        for left, counter in collect_pairs(path, words).items():
+            counts[left].update(counter)
     grams = defaultdict(dict)
     def boost(target, strength):
         # The combined-file encoder takes 0..255, then compresses the boost
@@ -149,22 +154,80 @@ def evaluate(test_path, words, grams):
                 heldout_tokens=all_tokens, known_tokens=known, heldout_pairs=pairs,
                 top3_hits=top3, pairs_with_context=context_pairs, context_top3_hits=context_top3)
 
+# Synthetic adjacent-key errors. This is a distinct offline proxy, not a native
+# engine benchmark. Use the standard physical rows and same rectangular
+# adjacency approximation as HebrewCorrectionPolicy. No personal text.
+STANDARD_ROWS = ("'-קראטוןםפ", "שדגכעיחלךף", "זסבהנמצתץ")
+POSITIONS = {c: (y, x) for y, row in enumerate(STANDARD_ROWS)
+             for x, c in enumerate(row) if "א" <= c <= "ת"}
+NEIGHBORS = {c: tuple(sorted(d for d, (dy, dx) in POSITIONS.items()
+                            if d != c and abs(dy-y) <= 1 and abs(dx-x) <= 1))
+             for c, (y, x) in POSITIONS.items()}
+
+
+def adjacent_variants(word):
+    return [word[:i] + d + word[i+1:] for i, c in enumerate(word)
+            for d in NEIGHBORS.get(c, ())]
+
+
+def evaluate_synthetic_typos(test_path, words):
+    cases = target_known = known_collision = top3 = unknown_cases = unknown_top3 = 0
+    for sentence in sentence_tokens(test_path):
+        for word in sentence:
+            if not valid(word) or len(word) < 3:
+                continue
+            variants = adjacent_variants(word)
+            if not variants:
+                continue
+            # Deterministic and independent of model vocabulary/score.
+            idx = int.from_bytes(hashlib.sha256(f"{cases}:{word}".encode()).digest()[:8], "big")
+            typed = variants[idx % len(variants)]
+            cases += 1
+            target_known += word in words
+            known_collision += typed in words
+            candidates = sorted({v for v in adjacent_variants(typed) if v in words},
+                                key=lambda v: (-words[v], v))[:3]
+            hit = word in candidates
+            top3 += hit
+            if typed not in words:
+                unknown_cases += 1
+                unknown_top3 += hit
+    return dict(cases=cases, target_known=target_known, known_collision=known_collision,
+                frequency_only_top3=top3, unknown_cases=unknown_cases,
+                unknown_top3=unknown_top3)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--wordfreq", type=Path, required=True)
     parser.add_argument("--train", type=Path, required=True)
     parser.add_argument("--test", type=Path, required=True)
+    parser.add_argument("--knesset-train", type=Path, required=True)
+    parser.add_argument("--knesset-test", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=ROOT / "app/src/main/assets/dicts/main_he.combined")
     args = parser.parse_args()
-    for path, expected in [(args.wordfreq, WORDFREQ), (args.train, TRAIN), (args.test, TEST)]:
+    for path, expected in [(args.wordfreq, WORDFREQ), (args.train, TRAIN), (args.test, TEST),
+                           (args.knesset_train, KNESSET_TRAIN), (args.knesset_test, KNESSET_TEST)]:
         check_hash(path, expected)
     seed = ROOT / "lavie-assets/hebrew-starter.combined"
-    words, grams = build(args.wordfreq, args.train, seed)
+    previous_words, previous_grams = build(args.wordfreq, args.train, seed)
+    words, grams = build(args.wordfreq, args.train, seed, limit=35000,
+                         extra_train_paths=(args.knesset_train,))
     write_dictionary(args.output, words, grams)
     base_words, base_grams = load_seed(seed)
-    print(json.dumps({"seed": evaluate(args.test, base_words, base_grams),
-                      "expanded": evaluate(args.test, words, grams),
-                      "asset_bytes": args.output.stat().st_size}, ensure_ascii=False, indent=2))
+    print(json.dumps({
+        "wiki": {"seed": evaluate(args.test, base_words, base_grams),
+                 "previous": evaluate(args.test, previous_words, previous_grams),
+                 "expanded": evaluate(args.test, words, grams)},
+        "spoken": {"seed": evaluate(args.knesset_test, base_words, base_grams),
+                   "previous": evaluate(args.knesset_test, previous_words, previous_grams),
+                   "expanded": evaluate(args.knesset_test, words, grams)},
+        "wiki_synthetic_adjacent_typos": {
+            "previous": evaluate_synthetic_typos(args.test, previous_words),
+            "expanded": evaluate_synthetic_typos(args.test, words),
+        },
+        "asset_bytes": args.output.stat().st_size,
+    }, ensure_ascii=False, indent=2))
 
 if __name__ == "__main__":
     main()

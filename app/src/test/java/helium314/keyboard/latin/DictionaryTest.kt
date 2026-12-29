@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
 class DictionaryTest {
     @Test fun bundledHebrewStatisticalDictionaryCompiles() {
         val dict = DictIO.readCombinedDictionary("src/main/assets/dicts/main_he.combined")
-        assertTrue(dict.count() >= 20000)
+        assertTrue(dict.count() >= 35000)
         val first = dict.first { it.mWord == "אני" }
         assertTrue(first.bigrams.any { it.mWord == "רוצה" })
         val output = File.createTempFile("hebrew-statistical-", ".dict")

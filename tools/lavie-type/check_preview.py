@@ -33,13 +33,14 @@ lines = [line for line in asset.read_text(encoding="utf-8").splitlines() if not 
 assert lines[0].startswith("dictionary=main:he,locale=he,")
 words = [line.strip().split(",")[0][5:] for line in lines if line.strip().startswith("word=")]
 bigrams = [line.strip().split(",")[0][7:] for line in lines if line.strip().startswith("bigram=")]
-assert len(words) == len(set(words)) >= 20000
-assert len(bigrams) >= 2500 and set(bigrams) <= set(words)
+assert len(words) == len(set(words)) >= 35000
+assert len(bigrams) >= 4500 and set(bigrams) <= set(words)
 assert all(0 <= int(re.search(r",f=(\d+)", line)[1]) <= 255 for line in lines[1:] if line.strip())
 seed = ROOT / "lavie-assets/hebrew-starter.combined"
 seed_words = [line.strip().split(",")[0][5:] for line in seed.read_text(encoding="utf-8").splitlines() if line.strip().startswith("word=")]
 assert set(seed_words) <= set(words)
-assert (src / "main/assets/lavie_licenses/hebrew-data.md").is_file()
+for notice in ("hebrew-data.md", "IAHLTWiki-LICENSE.txt", "IAHLTknesset-LICENSE.txt", "wordfreq-NOTICE.md"):
+    assert (src / "main/assets/lavie_licenses" / notice).is_file()
 # The binary encoder expects conditional scores at least as large as the target's
 # unigram, before it compresses to four bits. Validate source-target integrity.
 freq = {}
