@@ -526,6 +526,7 @@ public class LatinIME extends InputMethodService implements
 
     private void refreshPersonalizationDictionarySession(SettingsValues currentSettingsValues) {
         if (!currentSettingsValues.mUsePersonalizedDicts) {
+            mInputLogic.clearHebrewTouchProfiles();
             // Remove user history dictionaries.
             UserHistoryDictUtils.removeAllUserHistoryDictionaries(this);
             mDictionaryFacilitator.clearUserHistoryDictionary(this);

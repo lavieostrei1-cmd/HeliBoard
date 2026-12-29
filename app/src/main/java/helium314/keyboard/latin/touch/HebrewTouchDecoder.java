@@ -100,6 +100,74 @@ public final class HebrewTouchDecoder {
         globalX+=(dx-globalX)/globalCount; globalY+=(dy-globalY)/globalCount;
     }
 
+    /**
+     * Versioned aggregate only: counts and normalized mean offsets, never
+     * samples, words, order or timestamps. Disk snapshots require a minimum
+     * of 12 confirmations overall and 4 per key; disk offsets are quantized
+     * to 2% of the corresponding key size.
+     */
+    public String exportAggregate(boolean forDisk) {
+        if (forDisk && globalCount < 12) return null;
+        StringBuilder result = new StringBuilder(400);
+        result.append("1;");
+        appendAggregate(result, globalCount, globalX, globalY, forDisk, 12);
+        for (int i=0;i<LETTERS;i++) {
+            result.append(';');
+            appendAggregate(result, count[i], xMean[i], yMean[i], forDisk, 4);
+        }
+        return result.toString();
+    }
+
+    private static void appendAggregate(StringBuilder out, int n, float x, float y,
+                                        boolean forDisk, int minimum) {
+        if (forDisk && n < minimum) { n=0; x=y=0; }
+        int qx=forDisk?Math.round(x*50)*20:Math.round(x*1000);
+        int qy=forDisk?Math.round(y*50)*20:Math.round(y*1000);
+        out.append(n).append(',').append(qx).append(',').append(qy);
+    }
+
+    /** Reject malformed or out-of-bounds state in its entirety. */
+    public boolean restoreAggregate(String encoded) {
+        clearLearning();
+        if (encoded==null || encoded.length()>2000) return false;
+        String[] rows=encoded.split(";",-1);
+        if (rows.length!=LETTERS+2 || !"1".equals(rows[0])) return false;
+        int[] counts=new int[LETTERS+1], xs=new int[LETTERS+1], ys=new int[LETTERS+1];
+        try {
+            for (int i=0;i<counts.length;i++) {
+                String[] cols=rows[i+1].split(",",-1);
+                if (cols.length!=3) return false;
+                counts[i]=Integer.parseInt(cols[0]);
+                xs[i]=Integer.parseInt(cols[1]);ys[i]=Integer.parseInt(cols[2]);
+                if (counts[i]<0 || counts[i]>(i==0?64:32)
+                        || xs[i]<-360 || xs[i]>360 || ys[i]<-360 || ys[i]>360
+                        || (counts[i]==0 && (xs[i]!=0 || ys[i]!=0))) return false;
+                if (i>0 && counts[i]>counts[0]) return false;
+            }
+        } catch (NumberFormatException e) { return false; }
+        globalCount=counts[0];globalX=clip(xs[0]/1000f,-.35f,.35f);globalY=clip(ys[0]/1000f,-.35f,.35f);
+        for (int i=0;i<LETTERS;i++) {
+            count[i]=counts[i+1];
+            xMean[i]=clip(xs[i+1]/1000f,-.35f,.35f);
+            yMean[i]=clip(ys[i+1]/1000f,-.35f,.35f);
+        }
+        return true;
+    }
+
+    /** Geometry-only fingerprint, never through an application, text, or user ID. */
+    public static String profileId(Geometry[] geometry, int posture) {
+        long hash=0xcbf29ce484222325L;
+        hash=(hash^posture)*0x100000001b3L;
+        for (Geometry key:geometry) {
+            hash=(hash^key.code)*0x100000001b3L;
+            hash=(hash^Float.floatToIntBits(key.x))*0x100000001b3L;
+            hash=(hash^Float.floatToIntBits(key.y))*0x100000001b3L;
+            hash=(hash^Float.floatToIntBits(key.width))*0x100000001b3L;
+            hash=(hash^Float.floatToIntBits(key.height))*0x100000001b3L;
+        }
+        return Long.toHexString(hash);
+    }
+
     private float bias(float[] means, float global, int i) {
         // Hierarchical backoff with a conservative zero prior and bounded offsets.
         float general=global*globalCount/(globalCount+16f);

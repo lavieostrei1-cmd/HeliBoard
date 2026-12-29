@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import helium314.keyboard.latin.touch.HebrewTouchDecoder;
 import helium314.keyboard.latin.touch.HebrewTouchDecoder.Geometry;
+import helium314.keyboard.latin.touch.HebrewTouchProfiles;
 import java.util.*;
 import java.nio.file.*;
 
@@ -65,7 +66,12 @@ public class HebrewTouchDecoderTest {
                 decoder.observeConfirmed(k.code,k.x+shift+(float)random.nextGaussian()*.20f,
                     k.y+(float)random.nextGaussian()*.20f);
             }
-            Stats[] stats=new Stats[6];
+            String profileId=HebrewTouchDecoder.profileId(g,1);
+            HebrewTouchProfiles saved=new HebrewTouchProfiles(); saved.save(profileId,decoder);
+            HebrewTouchProfiles reopened=new HebrewTouchProfiles(); reopened.loadDisk(saved.diskRecord());
+            HebrewTouchDecoder persisted=new HebrewTouchDecoder(); persisted.setGeometry(g);
+            require(reopened.restore(profileId,persisted),"restored quantized calibration");
+            Stats[] stats=new Stats[8];
             for(int i=0;i<stats.length;i++) stats[i]=new Stats(lines.size());
             // JIT warm-up; timing excludes this.
             for(int i=0;i<3000;i++)decoder.decode('ת',t.x+.45f,t.y,"אבג",true,null);
@@ -85,9 +91,13 @@ public class HebrewTouchDecoderTest {
                 stats[4].add(target,literal,d,System.nanoTime()-z);
                 z=System.nanoTime();d=decoder.decode(literal,x,y,parts[0],fast,null);
                 stats[5].add(target,literal,d,System.nanoTime()-z);
+                z=System.nanoTime();d=unadapted.decode(literal,x,y,parts[0],fast,null);
+                stats[6].add(target,literal,d,System.nanoTime()-z);
+                z=System.nanoTime();d=persisted.decode(literal,x,y,parts[0],fast,null);
+                stats[7].add(target,literal,d,System.nanoTime()-z);
             }
             System.out.println("profile_shift="+shift);
-            String[] names={"hitbox-proxy","adaptive-gaussian","adaptive-neural-spatial","hybrid-unadapted","hybrid-adapted","gaussian-plus-neural-lm"};
+            String[] names={"hitbox-proxy","adaptive-gaussian","adaptive-neural-spatial","hybrid-unadapted","hybrid-adapted","gaussian-plus-neural-lm","gaussian-lm-cold","gaussian-lm-restored"};
             for(int i=0;i<names.length;i++)stats[i].print(names[i]);
         }
     }

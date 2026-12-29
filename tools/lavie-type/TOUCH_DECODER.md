@@ -19,8 +19,10 @@ The new local decoder combines:
 - bounded center offsets learned only from explicit same-length manual picks,
   never from passwords or unconfirmed guesses, with shrinkage toward zero and
   shared posture/location bias. Speed changes spatial variance. Geometry change,
-  field start/end or incognito transition clears the in-memory model. This first
-  version does not persist learned offsets across fields or classify hands.
+  field start/end or incognito transition clears active decoder state. The profile
+  cache restores aggregate offsets across ordinary fields/restarts; posture is
+  separated by geometry, orientation and selected one-handed/split/floating mode,
+  not by inferred biological hand.
 
 The default is **Gaussian spatial + neural language** because the measured
 candidate with fully neural spatial scoring produced more erroneous switches.
@@ -102,5 +104,44 @@ Next gates: successful Android build + focused JVM JUnit test, native decoder
 A/B with real layout and Hebrew test prompts, secure-field/undo/name/intentional
 near-edge tests, actual user-calibrated shifts with opt-in reset, measured
 end-to-end p50/p95 under 10 ms, long-context LSTM/Tiny Transformer vs direct MLP
-and native language baseline. Persist bounded aggregate offsets only with clear
-reset/retention options; keep personal raw touch and text ephemeral.
+and native language baseline. Keep personal raw touch and text ephemeral.
+
+## Persistent aggregate experiment (second commit)
+
+The profile cache is bounded to six geometry/posture fingerprints. It records
+only counts and normalized mean offsets, with no text, raw coordinates, touch
+sequence, application identifier or timestamp. Disk requires 12 confirmed
+observations overall and 4 per letter; offsets quantized to 2% of key dimensions.
+The file uses credential-protected app-private SharedPreferences, no new network
+permission; backup is disabled in the manifest. Disk load occurs at normal field
+start rather than on each tap, and writes use async apply on explicit picks.
+Private/locked/no-learning fields do not load or apply the cache; the existing
+personalized-dictionary switch gates learning and its confirmed disable clears
+profiles via both Settings confirmation and IME settings refresh. Incognito
+immediately drops active/in-memory personalization; the persistent normal-field
+cache is not accessed until a subsequent eligible field. Invalid/corrupt records
+fail closed and old profiles are evicted. No automatic hand classification.
+
+18 host profile regression cases passed (threshold/quantization, posture
+isolation, round trip, outlier/corrupt input, bounded eviction, reset). The same
+80,436 synthetic taps were re-run with calibration saved, reset and reloaded:
+
+| Selected Gaussian + neural LM | Centered | Left shift | Right shift |
+| --- | ---: | ---: | ---: |
+| Cold model | 93.525% | 89.087% | 89.016% |
+| In-memory calibrated | 93.454% | 93.298% | 93.462% |
+| Quantized restored profile | 93.436% | 93.257% | 93.484% |
+
+Restored model erroneous overrides 4/43/39. Model-only warmed host p95
+1.28/0.66/0.71 microseconds in this run. Centered typing was slightly better
+with no calibration, a documented limitation. This is synthetic and does not
+establish real OnePlus accuracy, end-to-end latency or live privacy behavior.
+First touch integration app + test source compiled in GitHub Actions run
+52525560356, but the test runner hit Maven Central HTTP 429 before test execution.
+The new persistence integration still requires Android compilation and device tests.
+
+To run the additional host checks, include HebrewTouchProfiles.java and
+HebrewTouchProfilesTest.java in the javac command above, then run
+`java -cp /tmp/touch-test HebrewTouchProfilesTest`. The extended
+HebrewTouchDecoderTest uses the same public held-out prefixes for the cold/restored
+comparison.

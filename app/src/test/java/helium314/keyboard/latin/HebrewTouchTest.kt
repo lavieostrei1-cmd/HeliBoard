@@ -2,8 +2,12 @@
 package helium314.keyboard.latin
 
 import helium314.keyboard.latin.touch.HebrewTouchDecoder
+import helium314.keyboard.latin.touch.HebrewTouchProfiles
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlin.test.assertNull
 
 /** Pure JVM checks for the model used by the physical tap dispatch path. */
 class HebrewTouchTest {
@@ -19,6 +23,24 @@ class HebrewTouchTest {
         assertEquals('ץ'.code, decoder.decode('ץ'.code, .51f, 0f, "", true, null))
         assertEquals('ץ'.code, decoder.decode('ץ'.code, .51f, 0f, "ab", true, null))
         assertEquals('ץ'.code, decoder.decode('ץ'.code, Float.NaN, 0f, "כתב", true, null))
+    }
+
+    @Test fun aggregatesAreBoundedAndResettable() {
+        val profiles = HebrewTouchProfiles()
+        repeat(11) { decoder.observeConfirmed('ת'.code, .2f, 0f) }
+        assertNull(decoder.exportAggregate(true))
+        assertFalse(profiles.save("a", decoder))
+        assertEquals("", profiles.diskRecord())
+        decoder.observeConfirmed('ת'.code, .2f, 0f)
+        assertTrue(profiles.save("a", decoder))
+        val stored = profiles.diskRecord()
+        assertFalse(stored.contains('ת'))
+        val other = HebrewTouchProfiles()
+        other.loadDisk(stored)
+        assertTrue(other.restore("a", decoder))
+        assertEquals(stored, other.diskRecord())
+        other.clear()
+        assertFalse(other.restore("a", decoder))
     }
 
     @Test fun resetRemovesLearnedTransientState() {
