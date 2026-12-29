@@ -65,6 +65,12 @@ public interface KeyboardActionListener {
     // TODO: change this to send an Event object instead
     void onCodeInput(int primaryCode, int x, int y, boolean isKeyRepeat);
 
+    /** Ordinary physical tap on the main keyboard, before code-point dispatch.
+     * Popup, repeat, swipe, hardware and other synthetic events use onCodeInput. */
+    default void onTapCodeInput(int primaryCode, int x, int y) {
+        onCodeInput(primaryCode, x, y, false);
+    }
+
     /**
      * Sends a string of characters to the listener.
      *

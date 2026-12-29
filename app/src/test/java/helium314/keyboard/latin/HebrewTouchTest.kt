@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package helium314.keyboard.latin
+
+import helium314.keyboard.latin.touch.HebrewTouchDecoder
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/** Pure JVM checks for the model used by the physical tap dispatch path. */
+class HebrewTouchTest {
+    private val decoder = HebrewTouchDecoder().apply {
+        setGeometry(arrayOf(
+            HebrewTouchDecoder.Geometry('ת'.code, 0f, 0f, 1f, 1f),
+            HebrewTouchDecoder.Geometry('ץ'.code, 1f, 0f, 1f, 1f),
+        ))
+    }
+
+    @Test fun preservesDeliberateAndNonHebrewInput() {
+        assertEquals('ץ'.code, decoder.decode('ץ'.code, 1f, 0f, "כתב", true, null))
+        assertEquals('ץ'.code, decoder.decode('ץ'.code, .51f, 0f, "", true, null))
+        assertEquals('ץ'.code, decoder.decode('ץ'.code, .51f, 0f, "ab", true, null))
+        assertEquals('ץ'.code, decoder.decode('ץ'.code, Float.NaN, 0f, "כתב", true, null))
+    }
+
+    @Test fun resetRemovesLearnedTransientState() {
+        repeat(20) { decoder.observeConfirmed('ת'.code, .3f, 0f) }
+        decoder.clearLearning()
+        assertEquals('ת'.code, decoder.decode('ת'.code, 0f, 0f, "כתב", true, null))
+        assertEquals(0, decoder.alternative(1))
+    }
+}

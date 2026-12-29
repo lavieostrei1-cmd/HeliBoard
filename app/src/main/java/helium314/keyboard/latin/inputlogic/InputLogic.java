@@ -29,6 +29,8 @@ import helium314.keyboard.compat.AppWorkarounds;
 import helium314.keyboard.event.Event;
 import helium314.keyboard.event.InputTransaction;
 import helium314.keyboard.keyboard.Keyboard;
+import helium314.keyboard.keyboard.Key;
+import helium314.keyboard.keyboard.KeyboardMode;
 import helium314.keyboard.keyboard.KeyboardElement;
 import helium314.keyboard.keyboard.KeyboardLayoutSet;
 import helium314.keyboard.keyboard.KeyboardSwitcher;
@@ -52,6 +54,8 @@ import helium314.keyboard.latin.common.StringUtils;
 import helium314.keyboard.latin.common.StringUtilsKt;
 import helium314.keyboard.latin.common.SuggestionSpanUtilsKt;
 import helium314.keyboard.latin.define.DebugFlags;
+import helium314.keyboard.latin.touch.HebrewTouchDecoder;
+import helium314.keyboard.latin.touch.HebrewTouchDecoder.Geometry;
 import helium314.keyboard.latin.settings.Settings;
 import helium314.keyboard.latin.settings.SettingsValues;
 import helium314.keyboard.latin.settings.SpacingAndPunctuations;
@@ -76,6 +80,7 @@ import helium314.keyboard.latin.utils.TextPlacement;
 import helium314.keyboard.latin.utils.TimestampKt;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.TreeSet;
@@ -117,6 +122,118 @@ public final class InputLogic {
 
     private int mDeleteCount;
     private long mLastKeyTime;
+    private HebrewTouchDecoder mHebrewTouchDecoder;
+    private Keyboard mHebrewTouchKeyboard;
+    private int mConsecutiveHebrewTaps;
+    private boolean mHebrewPendingPhysicalTap;
+    private final float[] mHebrewTouchPrior = new float[HebrewTouchDecoder.LETTERS];
+
+    public void resetHebrewTouch() {
+        if (mHebrewTouchDecoder != null) mHebrewTouchDecoder.clearLearning();
+        mHebrewTouchKeyboard = null;
+        mHebrewPendingPhysicalTap = false;
+        mConsecutiveHebrewTaps = 0;
+        Arrays.fill(mHebrewTouchPrior, 0);
+    }
+
+    private static boolean canDecodeHebrewTouch(SettingsValues sv, Keyboard keyboard) {
+        if (keyboard == null || sv.mIncognitoModeEnabled || sv.mIsLocked
+                || sv.mInputAttributes.mNoLearning || sv.mInputAttributes.mIsPasswordField
+                || !sv.mAutoCorrectEnabled || !sv.mSuggestionsEnabled
+                || !sv.mInputAttributes.mShouldShowSuggestions
+                || InputTypeUtils.isUriOrEmailType(sv.mInputAttributes.mInputType)
+                || (sv.mInputAttributes.mInputType & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT)
+            return false;
+        final String lang = keyboard.mId.getLocale().getLanguage();
+        return ("he".equals(lang) || "iw".equals(lang))
+                && (keyboard.mId.getMode() == KeyboardMode.TEXT || keyboard.mId.getMode() == KeyboardMode.IM)
+                && (keyboard.mId.getElement() == KeyboardElement.ALPHABET
+                    || keyboard.mId.getElement() == KeyboardElement.ALPHABET_AUTOMATIC_SHIFTED);
+    }
+
+    /** Called exclusively by the ordinary physical-tap dispatch path, before WordComposer. */
+    public int decodeHebrewPhysicalTap(SettingsValues sv, Keyboard keyboard, int literal, int x, int y) {
+        if (!canDecodeHebrewTouch(sv, keyboard)) {
+            resetHebrewTouch();
+            return literal;
+        }
+        if (!HebrewTouchDecoder.isHebrew(literal) || !Constants.isValidCoordinate(x)
+                || !Constants.isValidCoordinate(y) || mWordComposer.isBatchMode()
+                || mWordComposer.isResumed() || mWordComposer.isCursorFrontOrMiddleOfComposingWord()
+                || mConnection.hasSelection() || isInlineEmojiSearchAction()) {
+            mConsecutiveHebrewTaps = 0;
+            return literal;
+        }
+        if (mHebrewTouchKeyboard != keyboard) {
+            if (mHebrewTouchDecoder == null) mHebrewTouchDecoder = new HebrewTouchDecoder();
+            ArrayList<Geometry> keys = new ArrayList<>();
+            for (Key key : keyboard.getSortedKeys()) {
+                if (key.isEnabled() && !key.isSpacer() && HebrewTouchDecoder.isHebrew(key.getCode())) {
+                    keys.add(new Geometry(key.getCode(), key.getX() + key.getWidth() / 2f,
+                            key.getY() + key.getHeight() / 2f,
+                            key.getWidth() + key.getHorizontalGap(), key.getHeight() + key.getVerticalGap()));
+                }
+            }
+            mHebrewTouchDecoder.setGeometry(keys.toArray(new Geometry[0]));
+            mHebrewTouchKeyboard = keyboard;
+            mConsecutiveHebrewTaps = 0;
+        }
+        final String prefix = mWordComposer.getTypedWord();
+        if (!prefix.isEmpty() && !HebrewTouchDecoder.isHebrewWord(prefix)) {
+            mConsecutiveHebrewTaps = 0;
+            return literal;
+        }
+        mHebrewPendingPhysicalTap = true;
+        mConsecutiveHebrewTaps = prefix.isEmpty() ? 1
+                : mConsecutiveHebrewTaps == prefix.length() ? mConsecutiveHebrewTaps + 1 : 0;
+        Arrays.fill(mHebrewTouchPrior, 0);
+        // Use only matching, non-obsolete native completion suggestions. Existing
+        // native engine already combines previous-word context and learned history.
+        final SuggestedWords suggestions = mSuggestedWords;
+        if (!suggestions.isObsoleteSuggestions() && suggestions.getTypedWordInfoOrNull() != null
+                && prefix.equals(suggestions.getTypedWordInfoOrNull().getWord())) {
+            int rank = 0;
+            for (SuggestedWordInfo info : suggestions) {
+                final String word = info.getWord();
+                if (word.length() > prefix.length() && word.startsWith(prefix)
+                        && HebrewTouchDecoder.isHebrewWord(word)
+                        && !info.isKindOf(SuggestedWordInfo.KIND_SHORTCUT)
+                        && !info.isKindOf(SuggestedWordInfo.KIND_APP_DEFINED)) {
+                    int i = word.charAt(prefix.length()) - 'א';
+                    mHebrewTouchPrior[i] = Math.max(mHebrewTouchPrior[i], .6f / (1 + rank));
+                    if (++rank >= 6) break;
+                }
+            }
+        }
+        final long gap = SystemClock.uptimeMillis() - mLastKeyTime;
+        return mHebrewTouchDecoder.decode(literal, x, y, prefix, gap > 0 && gap < 180, mHebrewTouchPrior);
+    }
+
+    /** Learn only from an explicit same-length picked correction of at most one letter. */
+    private void learnHebrewTouchFromPick(SettingsValues sv, SuggestedWordInfo picked) {
+        Keyboard keyboard = KeyboardSwitcher.getInstance().getKeyboard();
+        if (!canDecodeHebrewTouch(sv, keyboard)) { resetHebrewTouch(); return; }
+        final int tapCount = mConsecutiveHebrewTaps;
+        mConsecutiveHebrewTaps = 0;
+        if (mHebrewTouchDecoder == null || keyboard != mHebrewTouchKeyboard
+                || mWordComposer.isBatchMode() || mWordComposer.isResumed()
+                || mWordComposer.isCursorFrontOrMiddleOfComposingWord()
+                || picked.isKindOf(SuggestedWordInfo.KIND_APP_DEFINED)
+                || picked.isKindOf(SuggestedWordInfo.KIND_SHORTCUT)) return;
+        String typed = mWordComposer.getTypedWord(), chosen = picked.getWord();
+        if (!HebrewTouchDecoder.isHebrewWord(typed) || !HebrewTouchDecoder.isHebrewWord(chosen)
+                || typed.length() != chosen.length() || typed.length() != tapCount) return;
+        int differences = 0;
+        for (int i=0;i<typed.length();i++) if (typed.charAt(i)!=chosen.charAt(i) && ++differences>1) return;
+        InputPointers points = mWordComposer.getInputPointers();
+        if (points.getPointerSize() != typed.length()) return;
+        int[] xs = points.getXCoordinates(), ys = points.getYCoordinates();
+        for (int i=0;i<chosen.length();i++) {
+            if (Constants.isValidCoordinate(xs[i]) && Constants.isValidCoordinate(ys[i]))
+                mHebrewTouchDecoder.observeConfirmed(chosen.charAt(i), xs[i], ys[i]);
+        }
+    }
+
     // todo: this is not used, so either remove it or do something with it
     public final TreeSet<Long> mCurrentlyPressedHardwareKeys = new TreeSet<>();
 
@@ -160,6 +277,7 @@ public final class InputLogic {
      * @param settingsValues the current settings values
      */
     public void startInput(String combiningSpec, SettingsValues settingsValues) {
+        resetHebrewTouch();
         mConnection.onStartInput();
         if (!mWordComposer.getTypedWord().isEmpty()) {
             // For messaging apps that offer send button, the IME does not get the opportunity
@@ -214,6 +332,7 @@ public final class InputLogic {
      * Clean up the input logic after input is finished.
      */
     public void finishInput() {
+        resetHebrewTouch();
         if (mWordComposer.isComposingWord()) {
             mConnection.finishComposingText();
             StatsUtils.onWordCommitUserTyped(mWordComposer.getTypedWord(), mWordComposer.isBatchMode());
@@ -306,6 +425,7 @@ public final class InputLogic {
                 BackgroundGatheringCache.INSTANCE.onPickSuggestion(suggestionInfo, mWordComposer.getTypedWord());
         }
 
+        learnHebrewTouchFromPick(settingsValues, suggestionInfo);
         Event event = Event.createSuggestionPickedEvent(suggestionInfo);
         InputTransaction inputTransaction = new InputTransaction(settingsValues, event,
             SystemClock.uptimeMillis(), mSpaceState, keyboardCapsMode);
@@ -477,6 +597,8 @@ public final class InputLogic {
      */
     public InputTransaction onCodeInput(SettingsValues settingsValues, @NonNull Event event,
             CapsMode keyboardCapsMode, LatinIME.UIHandler handler) {
+        if (!mHebrewPendingPhysicalTap) mConsecutiveHebrewTaps = 0;
+        mHebrewPendingPhysicalTap = false;
         mJustRevertedACommit = false;
 
         if (GestureDataGatheringKt.useBackgroundGathering && mConnection.hasSelection())

@@ -38,3 +38,8 @@ The source corpora are not bundled or transmitted from the app. The held-out
 test splits are for evaluation only. See tools/lavie-type/build_hebrew_lexicon.py.
 
 App code remains under its existing GPL-3.0 and other applicable notices.
+
+The generated HebrewTouchWeights.java numeric model weights are also distributed
+under CC BY-SA 4.0, trained on the same two pinned public training corpora plus
+synthetic touch points. See tools/lavie-type/TOUCH_DECODER.md and
+tools/lavie-type/train_touch_models.py for training and evaluation.

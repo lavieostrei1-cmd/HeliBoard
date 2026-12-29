@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package helium314.keyboard.latin.touch;
+
+import java.util.Arrays;
+
+/**
+ * Bounded local neural character/touch decoder for ordinary Hebrew taps.
+ * No Android dependencies, dictionary queries, text persistence or network.
+ * Coordinates are in physical keyboard space, normalized per actual key.
+ * The original touch coordinates still go to the existing native decoder.
+ */
+public final class HebrewTouchDecoder {
+    public static final int LETTERS = 27;
+    private static final int PAD = 27;
+    private static final int FIRST = '\u05d0';
+    private static final int WINDOW = 4;
+
+    public static final class Geometry {
+        public final int code;
+        public final float x, y, width, height;
+        public Geometry(int code, float centerX, float centerY, float width, float height) {
+            this.code = code;
+            this.x = centerX;
+            this.y = centerY;
+            this.width = width;
+            this.height = height;
+        }
+    }
+
+    private final float[] hidden = new float[HebrewTouchWeights.LM_HIDDEN];
+    private final float[] logits = new float[LETTERS];
+    private final float[] spatialHidden = new float[8];
+    private final float[] xMean = new float[LETTERS], yMean = new float[LETTERS];
+    private final int[] count = new int[LETTERS];
+    private final int[] alternatives = new int[3];
+    private final float[] alternativeScores = new float[3];
+    private Geometry[] keys = new Geometry[0];
+    private int globalCount;
+    private float globalX, globalY;
+
+    public static boolean isHebrew(int code) {
+        return code >= FIRST && code < FIRST + LETTERS;
+    }
+
+    public static boolean isHebrewWord(String word) {
+        if (word == null || word.isEmpty()) return false;
+        for (int i=0;i<word.length();i++) if (!isHebrew(word.charAt(i))) return false;
+        return true;
+    }
+
+    public void setGeometry(Geometry[] geometry) {
+        keys = geometry.clone();
+        clearLearning();
+    }
+
+    /** Clear all learned aggregates and transient candidates. Never stores key sequences. */
+    public void clearLearning() {
+        Arrays.fill(count,0);
+        Arrays.fill(xMean,0);
+        Arrays.fill(yMean,0);
+        globalCount=0;
+        globalX=globalY=0;
+        clearCandidates();
+    }
+
+    public void clearCandidates() {
+        Arrays.fill(alternatives,0);
+        Arrays.fill(alternativeScores,Float.NEGATIVE_INFINITY);
+        Arrays.fill(hidden,0);
+        Arrays.fill(logits,0);
+        Arrays.fill(spatialHidden,0);
+    }
+
+    private Geometry find(int code) {
+        for (Geometry key:keys) if (key.code==code) return key;
+        return null;
+    }
+
+    private static boolean finite(float value) {
+        return !Float.isNaN(value) && !Float.isInfinite(value);
+    }
+
+    private static float clip(float v,float min,float max) {
+        return Math.max(min,Math.min(max,v));
+    }
+
+    /** Explicit user choice only; input raw points are not copied or retained. */
+    public void observeConfirmed(int code, float touchX, float touchY) {
+        Geometry key=find(code);
+        if (key==null || key.width<=0 || key.height<=0 || !isHebrew(code)
+                || !finite(touchX) || !finite(touchY)) return;
+        float dx=(touchX-key.x)/key.width, dy=(touchY-key.y)/key.height;
+        if (Math.abs(dx)>.8f || Math.abs(dy)>.8f) return;
+        dx=clip(dx,-.35f,.35f);dy=clip(dy,-.35f,.35f);
+        int i=code-FIRST;
+        int n=Math.min(32,++count[i]); count[i]=n;
+        xMean[i]+=(dx-xMean[i])/n;
+        yMean[i]+=(dy-yMean[i])/n;
+        globalCount=Math.min(64,globalCount+1);
+        globalX+=(dx-globalX)/globalCount; globalY+=(dy-globalY)/globalCount;
+    }
+
+    private float bias(float[] means, float global, int i) {
+        // Hierarchical backoff with a conservative zero prior and bounded offsets.
+        float general=global*globalCount/(globalCount+16f);
+        return clip((means[i]*count[i]+general*8)/(count[i]+8f),-.20f,.20f);
+    }
+
+    private void language(String prefix) {
+        System.arraycopy(HebrewTouchWeights.LM_B0,0,hidden,0,hidden.length);
+        int start=prefix.length()-WINDOW;
+        for (int p=0;p<WINDOW;p++) {
+            int at=start+p;
+            int idx=at<0?PAD:prefix.charAt(at)-FIRST;
+            int offset=(p*(LETTERS+1)+idx)*hidden.length;
+            for (int h=0;h<hidden.length;h++) hidden[h]+=HebrewTouchWeights.LM_W0[offset+h];
+        }
+        System.arraycopy(HebrewTouchWeights.LM_B1,0,logits,0,LETTERS);
+        for(int h=0;h<hidden.length;h++) {
+            float a=Math.max(0,hidden[h]);
+            for(int c=0;c<LETTERS;c++) logits[c]+=a*HebrewTouchWeights.LM_W1[h*LETTERS+c];
+        }
+    }
+
+    private float spatial(float dx,float dy,boolean fast) {
+        float z=HebrewTouchWeights.SP_B1[0];
+        for(int h=0;h<spatialHidden.length;h++){
+            float a=HebrewTouchWeights.SP_B0[h]+Math.abs(dx)*HebrewTouchWeights.SP_W0[h]
+                    +Math.abs(dy)*HebrewTouchWeights.SP_W0[8+h]+(fast?1:0)*HebrewTouchWeights.SP_W0[16+h];
+            spatialHidden[h]=Math.max(0,a);
+            z+=spatialHidden[h]*HebrewTouchWeights.SP_W1[h];
+        }
+        return z;
+    }
+
+    private void rank(int code,float score) {
+        for(int i=0;i<3;i++) if(score>alternativeScores[i]){
+            for(int j=2;j>i;j--){alternatives[j]=alternatives[j-1];alternativeScores[j]=alternativeScores[j-1];}
+            alternatives[i]=code;alternativeScores[i]=score;return;
+        }
+    }
+
+    /**
+     * Decode one physical tap. The literal letter is preserved when the
+     * context is missing, the tap is deliberate, or the margin is too small.
+     * Optional contextPrior is a bounded logit boost per Hebrew letter, based
+     * on the existing engine's fresh asynchronous completion suggestions.
+     */
+    public int decode(int literal,float touchX,float touchY,String prefix,boolean fast,float[] contextPrior) {
+        // Host benchmark preferred adaptive Gaussian spatial scoring over the
+        // learned spatial MLP: fewer wrong overrides and better accuracy.
+        // Keep the tiny learned spatial model available for controlled tests.
+        return decodeForBenchmark(literal,touchX,touchY,prefix,fast,contextPrior,false,true);
+    }
+
+    // Supports measured comparisons with a Gaussian spatial-only baseline.
+    public int decodeForBenchmark(int literal,float touchX,float touchY,String prefix,boolean fast,
+                                  float[] contextPrior,boolean useNeuralSpatial,boolean useLanguage) {
+        clearCandidates();
+        Geometry original=find(literal);
+        if (original==null || !isHebrew(literal) || !isHebrewWord(prefix) || prefix.length()<2
+                || !finite(touchX) || !finite(touchY)
+                || original.width<=0 || original.height<=0) return literal;
+        if(useLanguage) language(prefix);
+        int li=literal-FIRST;
+        float rawX=(touchX-original.x)/original.width, rawY=(touchY-original.y)/original.height;
+        if(Math.abs(rawX)<=.30f && Math.abs(rawY)<=.30f) {rank(literal,0);return literal;}
+        float literalScore=Float.NEGATIVE_INFINITY;
+        int best=literal;
+        float bestScore=Float.NEGATIVE_INFINITY;
+        for(Geometry candidate:keys) {
+            int code=candidate.code;
+            if(!isHebrew(code)||candidate.width<=0||candidate.height<=0) continue;
+            int i=code-FIRST;
+            float dx=(touchX-candidate.x)/candidate.width;
+            float dy=(touchY-candidate.y)/candidate.height;
+            if(code!=literal && (Math.abs(dx)>.78f || Math.abs(dy)>.78f)) continue;
+            dx-=bias(xMean,globalX,i);dy-=bias(yMean,globalY,i);
+            float score;
+            if(useNeuralSpatial)score=spatial(dx,dy,fast);
+            else {
+                float sigma=fast?.26f:.17f;
+                score=-(dx*dx+dy*dy)/(2*sigma*sigma);
+            }
+            if(useLanguage){
+                score+=clip((logits[i]-logits[li])*.45f,-1.6f,1.6f);
+                if(contextPrior!=null && contextPrior.length==LETTERS)
+                    score+=clip(contextPrior[i]-contextPrior[li],-.6f,.6f);
+            }
+            if(code==literal)literalScore=score;
+            rank(code,score);
+            if(score>bestScore){best=code;bestScore=score;}
+        }
+        // Require clear evidence and a lead over BOTH the literal and the
+        // second-best hypothesis. Do not let a strong LM alone win a center tap.
+        if(best==literal || bestScore-literalScore<1.1f
+                || bestScore-alternativeScores[1]<.55f) return literal;
+        return best;
+    }
+
+    /** Copy N-best letter hypotheses out for tests/diagnostics, not logging. */
+    public int alternative(int rank){return alternatives[rank];}
+}

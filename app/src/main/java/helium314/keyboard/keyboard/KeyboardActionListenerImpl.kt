@@ -103,11 +103,23 @@ class KeyboardActionListenerImpl(private val latinIME: LatinIME, private val inp
         return false
     }
 
+    override fun onTapCodeInput(primaryCode: Int, x: Int, y: Int) {
+        val view = keyboardSwitcher.mainKeyboardView
+        val keyboard = keyboardSwitcher.keyboard
+        val decoded = if (view != null && keyboard != null)
+            inputLogic.decodeHebrewPhysicalTap(settings.current, keyboard, primaryCode, view.getKeyX(x), view.getKeyY(y))
+        else primaryCode
+        // Keep the original physical coordinates. Native proximity/word decoding
+        // can still recover alternative letters; haptic/audio already ran on press.
+        onCodeInput(decoded, x, y, false)
+    }
+
     override fun onCodeInput(primaryCode: Int, x: Int, y: Int, isKeyRepeat: Boolean) {
         when (primaryCode) {
             KeyCode.TOGGLE_AUTOCORRECT -> return settings.toggleAutoCorrect()
             KeyCode.TOGGLE_INCOGNITO_MODE -> {
                 settings.toggleAlwaysIncognitoMode()
+                inputLogic.resetHebrewTouch()
                 BackgroundGatheringCache.clear()
                 latinIME.setGestureDataGatheringMode(latinIME.currentInputEditorInfo, false)
                 return
