@@ -16,6 +16,10 @@ import android.content.res.TypedArray;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.RectF;
+import android.os.Build;
+import android.os.SystemClock;
+import android.animation.ValueAnimator;
 import android.graphics.Paint.Align;
 import android.graphics.Typeface;
 import android.util.AttributeSet;
@@ -69,6 +73,91 @@ import java.util.WeakHashMap;
 public final class MainKeyboardView extends KeyboardView implements DrawingProxy,
         PopupKeysPanel.Controller {
     private static final String TAG = MainKeyboardView.class.getSimpleName();
+
+    // Single transient key elevation; no changes to hit testing or input timing.
+    private static final long LAVIE_HALO_DURATION_MS = 145L;
+    private static final float LAVIE_MAX_SCALE = 1.075f;
+    private final Paint mLavieHaloPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF mLavieHaloBounds = new RectF();
+    private Key mLavieHaloKey;
+    private long mLavieHaloStart = -1L;
+    private int mLavieHaloMargin;
+    private float mLavieHaloDensity;
+
+    private void invalidateLavieHalo(final boolean nextFrame) {
+        final int left = (int) Math.floor(mLavieHaloBounds.left) - mLavieHaloMargin;
+        final int top = (int) Math.floor(mLavieHaloBounds.top) - mLavieHaloMargin;
+        final int right = (int) Math.ceil(mLavieHaloBounds.right) + mLavieHaloMargin;
+        final int bottom = (int) Math.ceil(mLavieHaloBounds.bottom) + mLavieHaloMargin;
+        if (nextFrame) postInvalidateOnAnimation(left, top, right, bottom);
+        else invalidate(left, top, right, bottom);
+    }
+
+    private void clearLavieHalo() {
+        if (mLavieHaloKey == null) return;
+        mLavieHaloKey = null;
+        mLavieHaloStart = -1L;
+        invalidateLavieHalo(false);
+    }
+
+    private void startLavieHalo(@NonNull final Key key) {
+        if (!key.isEnabled() || key.isSpacer()) return;
+        if (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) return;
+        clearLavieHalo();
+        mLavieHaloDensity = getResources().getDisplayMetrics().density;
+        final int left = key.getDrawX() + getPaddingLeft();
+        final int top = key.getY() + getPaddingTop();
+        mLavieHaloBounds.set(left, top, left + key.getDrawWidth(), top + key.getHeight());
+        if (mLavieHaloBounds.isEmpty()) return;
+        mLavieHaloMargin = (int) Math.ceil(10f * mLavieHaloDensity
+                + Math.max(mLavieHaloBounds.width(), mLavieHaloBounds.height()) * 0.04f);
+        mLavieHaloPaint.setStyle(Paint.Style.FILL);
+        mLavieHaloPaint.setColor(0xFFFFD078);
+        mLavieHaloKey = key;
+        mLavieHaloStart = SystemClock.uptimeMillis();
+        invalidateLavieHalo(false);
+    }
+
+    @Override
+    protected void onDraw(@NonNull final Canvas canvas) {
+        super.onDraw(canvas);
+        final Key key = mLavieHaloKey;
+        if (key == null) return;
+        final long elapsed = SystemClock.uptimeMillis() - mLavieHaloStart;
+        if (elapsed >= LAVIE_HALO_DURATION_MS) {
+            mLavieHaloKey = null;
+            mLavieHaloStart = -1L;
+            return;
+        }
+
+        final float progress = elapsed / (float) LAVIE_HALO_DURATION_MS;
+        // Immediate pop followed by a smooth settling motion.
+        final float decay = (1f - progress) * (1f - progress);
+        final float scale = 1f + (LAVIE_MAX_SCALE - 1f) * decay;
+        final float lift = mLavieHaloDensity * 1.5f * decay;
+        final float cx = mLavieHaloBounds.centerX();
+        final float cy = mLavieHaloBounds.centerY();
+        final float halfW = mLavieHaloBounds.width() * scale * 0.5f;
+        final float halfH = mLavieHaloBounds.height() * scale * 0.5f;
+        final float corner = Math.min(halfW, halfH) * 0.42f;
+
+        // Soft amber backlight: nested translucent layers, no blur allocations.
+        for (int layer = 6; layer >= 1; layer--) {
+            final float spread = layer * mLavieHaloDensity * 1.05f;
+            mLavieHaloPaint.setAlpha(Math.round((7 - layer) * 5f * (1f - progress)));
+            canvas.drawRoundRect(cx - halfW - spread, cy - halfH - lift - spread,
+                    cx + halfW + spread, cy + halfH - lift + spread,
+                    corner + spread, corner + spread, mLavieHaloPaint);
+        }
+
+        // Draw the original key face, including its text or icon, above the backlight.
+        canvas.save();
+        canvas.translate(0f, -lift);
+        canvas.scale(scale, scale, cx, cy);
+        drawKeyOverlay(key, canvas);
+        canvas.restore();
+        invalidateLavieHalo(true);
+    }
 
     /** Listener for {@link KeyboardActionListener}. */
     private KeyboardActionListener mKeyboardActionListener;
@@ -305,6 +394,7 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
     public void setKeyboard(@NonNull final Keyboard keyboard) {
         // Remove any pending messages, except dismissing preview and key repeat.
         mTimerHandler.cancelLongPressTimers();
+        clearLavieHalo();
         super.setKeyboard(keyboard);
         mKeyDetector.setKeyboard(
                 keyboard, -getPaddingLeft(), -getPaddingTop() + getVerticalCorrection());
@@ -361,6 +451,7 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
     public void onKeyPressed(@NonNull final Key key, final boolean withPreview) {
         key.onPressed();
         invalidateKey(key);
+        startLavieHalo(key);
 
         final Keyboard keyboard = getKeyboard();
         if (keyboard == null) {
@@ -472,6 +563,7 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
 
     @Override
     protected void onDetachedFromWindow() {
+        clearLavieHalo();
         super.onDetachedFromWindow();
         mDrawingPreviewPlacerView.removeAllViews();
     }
@@ -620,6 +712,7 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
     }
 
     public void closing() {
+        clearLavieHalo();
         cancelAllOngoingEvents();
         mPopupKeysKeyboardCache.clear();
     }
