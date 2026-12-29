@@ -33,7 +33,22 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build with Gradle
-        run: ./gradlew testRunTestsUnitTest
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew :app:tasks --all --console=plain | tee /tmp/lavie-gradle-tasks.txt
+          task=""
+          for candidate in testRunTestsUnitTest testDebugUnitTest testDebugNoMinifyUnitTest; do
+            if grep -Eq "^(:app:)?${candidate}([[:space:]]|$)" /tmp/lavie-gradle-tasks.txt; then
+              task="$candidate"
+              break
+            fi
+          done
+          if [ -z "$task" ]; then
+            echo "::error::No supported Android unit-test task found; inspect task listing above."
+            exit 1
+          fi
+          ./gradlew ":app:$task"
 
       - name: Archive reports for failed job
         uses: actions/upload-artifact@v4
