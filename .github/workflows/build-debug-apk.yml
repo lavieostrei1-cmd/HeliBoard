@@ -3,6 +3,8 @@ name: Build debug APK
 on:
   workflow_dispatch:
   push:
+    branches: [lavie-type, lavie-integration-preview]
+  pull_request:
     branches: [lavie-type]
 
 permissions:
@@ -22,7 +24,7 @@ jobs:
       - name: Set up JDK
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
+          java-version: '21'
           distribution: 'temurin'
 
       - uses: gradle/actions/setup-gradle@v3
@@ -38,6 +40,13 @@ jobs:
         with:
           name: HeliBoard-debug
           path: app/build/outputs/apk/debug/*-debug*.apk
+          if-no-files-found: error
+
+      - name: Test Hebrew correction policy (standalone)
+        run: |
+          mkdir -p /tmp/lavie-policy
+          javac -encoding UTF-8 -d /tmp/lavie-policy app/src/main/java/helium314/keyboard/latin/suggestions/HebrewCorrectionPolicy.java tools/lavie-type/test/HebrewCorrectionPolicyTest.java
+          java -cp /tmp/lavie-policy HebrewCorrectionPolicyTest
 
       - name: Test Hebrew dictionary encoder
         shell: bash
@@ -56,6 +65,9 @@ jobs:
             exit 1
           fi
           ./gradlew ":app:$task" --tests helium314.keyboard.latin.DictionaryTest
+
+      - name: Run full Android unit tests
+        run: ./gradlew :app:testDebugUnitTest
 
       - name: Archive reports for failed job
         uses: actions/upload-artifact@v4
