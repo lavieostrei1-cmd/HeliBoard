@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chatgpt">Open ChatGPT</string>
+    <string name="translate">Open Google Translate</string>
+    <string name="lavie_tool_unavailable">No compatible app or browser is available.</string>
+</resources>
