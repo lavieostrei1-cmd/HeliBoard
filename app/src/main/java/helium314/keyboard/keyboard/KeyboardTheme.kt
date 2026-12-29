@@ -161,9 +161,9 @@ private constructor(val themeId: Int, @JvmField val mStyleId: Int) {
                 )
                 THEME_DARK -> DefaultColors(
                     themeStyle, hasBorders,
-                    "#64A8FF".toColorInt(), "#1B2030".toColorInt(),
-                    "#3C4557".toColorInt(), "#293245".toColorInt(), "#3C4557".toColorInt(),
-                    "#F5F7FB".toColorInt(), "#C4CDDC".toColorInt(),
+                    "#E9BD75".toColorInt(), "#15161B".toColorInt(),
+                    "#2C2E36".toColorInt(), "#22242B".toColorInt(), "#2C2E36".toColorInt(),
+                    "#F6F3EC".toColorInt(), "#C7C2B8".toColorInt(),
                     keyboardBackground = backgroundImage
                 )
                 THEME_HOLO_WHITE -> DefaultColors(
