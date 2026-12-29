@@ -327,6 +327,11 @@ public class KeyboardView extends View {
         mInvalidateAllKeys = false;
     }
 
+    /** Draw an existing key above the base keyboard without changing its hitbox. */
+    protected final void drawKeyOverlay(@NonNull final Key key, @NonNull final Canvas canvas) {
+        onDrawKey(key, canvas, mPaint);
+    }
+
     private void onDrawKey(@NonNull final Key key, @NonNull final Canvas canvas,
             @NonNull final Paint paint) {
         final int keyDrawX = key.getDrawX() + getPaddingLeft();
