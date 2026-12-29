@@ -230,6 +230,18 @@ object SubtypeSettings {
         } else {
             systemSubtypes.addAll(subtypes)
         }
+        // Provide Hebrew and English in the default language switcher, without
+        // changing any explicitly configured user language preferences.
+        for (language in listOf("he", "en")) {
+            val matches: (Locale) -> Boolean = { locale ->
+                locale.language == language || (language == "he" && locale.language == "iw")
+            }
+            if (systemSubtypes.none { matches(it.locale()) }) {
+                val candidate = if (language == "en") resourceSubtypesByLocale[Locale.US]?.firstOrNull()
+                    else resourceSubtypesByLocale.entries.firstOrNull { matches(it.key) }?.value?.firstOrNull()
+                if (candidate != null) systemSubtypes.add(candidate)
+            }
+        }
         return systemSubtypes
     }
 
