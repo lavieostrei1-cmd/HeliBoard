@@ -74,61 +74,90 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         PopupKeysPanel.Controller {
     private static final String TAG = MainKeyboardView.class.getSimpleName();
 
-    // Reuse drawing objects; only one short-lived halo is animated at a time.
-    private static final long LAVIE_HALO_DURATION_MS = 115L;
+    // Single transient key elevation; no changes to hit testing or input timing.
+    private static final long LAVIE_HALO_DURATION_MS = 145L;
+    private static final float LAVIE_MAX_SCALE = 1.075f;
     private final Paint mLavieHaloPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF mLavieHaloBounds = new RectF();
+    private Key mLavieHaloKey;
     private long mLavieHaloStart = -1L;
+    private int mLavieHaloMargin;
+    private float mLavieHaloDensity;
 
-    private void invalidateLavieHalo() {
-        invalidate((int) mLavieHaloBounds.left - 2, (int) mLavieHaloBounds.top - 2,
-                (int) Math.ceil(mLavieHaloBounds.right) + 2,
-                (int) Math.ceil(mLavieHaloBounds.bottom) + 2);
+    private void invalidateLavieHalo(final boolean nextFrame) {
+        final int left = (int) Math.floor(mLavieHaloBounds.left) - mLavieHaloMargin;
+        final int top = (int) Math.floor(mLavieHaloBounds.top) - mLavieHaloMargin;
+        final int right = (int) Math.ceil(mLavieHaloBounds.right) + mLavieHaloMargin;
+        final int bottom = (int) Math.ceil(mLavieHaloBounds.bottom) + mLavieHaloMargin;
+        if (nextFrame) postInvalidateOnAnimation(left, top, right, bottom);
+        else invalidate(left, top, right, bottom);
     }
 
     private void clearLavieHalo() {
-        if (mLavieHaloStart < 0L) return;
+        if (mLavieHaloKey == null) return;
+        mLavieHaloKey = null;
         mLavieHaloStart = -1L;
-        invalidateLavieHalo();
+        invalidateLavieHalo(false);
     }
 
     private void startLavieHalo(@NonNull final Key key) {
-        if (!key.isEnabled() || !Character.isLetter(key.getCode())) return;
+        if (!key.isEnabled() || key.isSpacer()) return;
         if (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) return;
         clearLavieHalo();
-        final float density = getResources().getDisplayMetrics().density;
-        final float inset = Math.max(2f, 2f * density);
+        mLavieHaloDensity = getResources().getDisplayMetrics().density;
         final int left = key.getDrawX() + getPaddingLeft();
         final int top = key.getY() + getPaddingTop();
-        mLavieHaloBounds.set(left + inset, top + inset,
-                left + key.getDrawWidth() - inset, top + key.getHeight() - inset);
+        mLavieHaloBounds.set(left, top, left + key.getDrawWidth(), top + key.getHeight());
         if (mLavieHaloBounds.isEmpty()) return;
-        mLavieHaloPaint.setStyle(Paint.Style.STROKE);
-        mLavieHaloPaint.setStrokeWidth(Math.max(1f, density * 1.6f));
-        mLavieHaloPaint.setColor(0xFF64A8FF);
+        mLavieHaloMargin = (int) Math.ceil(10f * mLavieHaloDensity
+                + Math.max(mLavieHaloBounds.width(), mLavieHaloBounds.height()) * 0.04f);
+        mLavieHaloPaint.setStyle(Paint.Style.FILL);
+        mLavieHaloPaint.setColor(0xFFFFD078);
+        mLavieHaloKey = key;
         mLavieHaloStart = SystemClock.uptimeMillis();
-        invalidateLavieHalo();
+        invalidateLavieHalo(false);
     }
 
     @Override
     protected void onDraw(@NonNull final Canvas canvas) {
         super.onDraw(canvas);
-        if (mLavieHaloStart < 0L) return;
+        final Key key = mLavieHaloKey;
+        if (key == null) return;
         final long elapsed = SystemClock.uptimeMillis() - mLavieHaloStart;
         if (elapsed >= LAVIE_HALO_DURATION_MS) {
+            mLavieHaloKey = null;
             mLavieHaloStart = -1L;
             return;
         }
-        final float fraction = elapsed / (float) LAVIE_HALO_DURATION_MS;
-        mLavieHaloPaint.setAlpha(Math.round(215f * (1f - fraction)));
-        final float corner = Math.min(mLavieHaloBounds.width(), mLavieHaloBounds.height()) * 0.22f;
-        canvas.drawRoundRect(mLavieHaloBounds, corner, corner, mLavieHaloPaint);
-        postInvalidateOnAnimation((int) mLavieHaloBounds.left - 2,
-                (int) mLavieHaloBounds.top - 2,
-                (int) Math.ceil(mLavieHaloBounds.right) + 2,
-                (int) Math.ceil(mLavieHaloBounds.bottom) + 2);
-    }
 
+        final float progress = elapsed / (float) LAVIE_HALO_DURATION_MS;
+        // Immediate pop followed by a smooth settling motion.
+        final float decay = (1f - progress) * (1f - progress);
+        final float scale = 1f + (LAVIE_MAX_SCALE - 1f) * decay;
+        final float lift = mLavieHaloDensity * 1.5f * decay;
+        final float cx = mLavieHaloBounds.centerX();
+        final float cy = mLavieHaloBounds.centerY();
+        final float halfW = mLavieHaloBounds.width() * scale * 0.5f;
+        final float halfH = mLavieHaloBounds.height() * scale * 0.5f;
+        final float corner = Math.min(halfW, halfH) * 0.42f;
+
+        // Soft amber backlight: nested translucent layers, no blur allocations.
+        for (int layer = 6; layer >= 1; layer--) {
+            final float spread = layer * mLavieHaloDensity * 1.05f;
+            mLavieHaloPaint.setAlpha(Math.round((7 - layer) * 5f * (1f - progress)));
+            canvas.drawRoundRect(cx - halfW - spread, cy - halfH - lift - spread,
+                    cx + halfW + spread, cy + halfH - lift + spread,
+                    corner + spread, corner + spread, mLavieHaloPaint);
+        }
+
+        // Draw the original key face, including its text or icon, above the backlight.
+        canvas.save();
+        canvas.translate(0f, -lift);
+        canvas.scale(scale, scale, cx, cy);
+        drawKeyOverlay(key, canvas);
+        canvas.restore();
+        invalidateLavieHalo(true);
+    }
 
     /** Listener for {@link KeyboardActionListener}. */
     private KeyboardActionListener mKeyboardActionListener;
