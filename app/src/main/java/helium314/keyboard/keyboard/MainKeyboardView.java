@@ -16,6 +16,10 @@ import android.content.res.TypedArray;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.RectF;
+import android.os.Build;
+import android.os.SystemClock;
+import android.animation.ValueAnimator;
 import android.graphics.Paint.Align;
 import android.graphics.Typeface;
 import android.util.AttributeSet;
@@ -69,6 +73,62 @@ import java.util.WeakHashMap;
 public final class MainKeyboardView extends KeyboardView implements DrawingProxy,
         PopupKeysPanel.Controller {
     private static final String TAG = MainKeyboardView.class.getSimpleName();
+
+    // Reuse drawing objects; only one short-lived halo is animated at a time.
+    private static final long LAVIE_HALO_DURATION_MS = 115L;
+    private final Paint mLavieHaloPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF mLavieHaloBounds = new RectF();
+    private long mLavieHaloStart = -1L;
+
+    private void invalidateLavieHalo() {
+        invalidate((int) mLavieHaloBounds.left - 2, (int) mLavieHaloBounds.top - 2,
+                (int) Math.ceil(mLavieHaloBounds.right) + 2,
+                (int) Math.ceil(mLavieHaloBounds.bottom) + 2);
+    }
+
+    private void clearLavieHalo() {
+        if (mLavieHaloStart < 0L) return;
+        mLavieHaloStart = -1L;
+        invalidateLavieHalo();
+    }
+
+    private void startLavieHalo(@NonNull final Key key) {
+        if (!key.isEnabled() || !Character.isLetter(key.getCode())) return;
+        if (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) return;
+        clearLavieHalo();
+        final float density = getResources().getDisplayMetrics().density;
+        final float inset = Math.max(2f, 2f * density);
+        final int left = key.getDrawX() + getPaddingLeft();
+        final int top = key.getY() + getPaddingTop();
+        mLavieHaloBounds.set(left + inset, top + inset,
+                left + key.getDrawWidth() - inset, top + key.getHeight() - inset);
+        if (mLavieHaloBounds.isEmpty()) return;
+        mLavieHaloPaint.setStyle(Paint.Style.STROKE);
+        mLavieHaloPaint.setStrokeWidth(Math.max(1f, density * 1.6f));
+        mLavieHaloPaint.setColor(0xFF64A8FF);
+        mLavieHaloStart = SystemClock.uptimeMillis();
+        invalidateLavieHalo();
+    }
+
+    @Override
+    protected void onDraw(@NonNull final Canvas canvas) {
+        super.onDraw(canvas);
+        if (mLavieHaloStart < 0L) return;
+        final long elapsed = SystemClock.uptimeMillis() - mLavieHaloStart;
+        if (elapsed >= LAVIE_HALO_DURATION_MS) {
+            mLavieHaloStart = -1L;
+            return;
+        }
+        final float fraction = elapsed / (float) LAVIE_HALO_DURATION_MS;
+        mLavieHaloPaint.setAlpha(Math.round(215f * (1f - fraction)));
+        final float corner = Math.min(mLavieHaloBounds.width(), mLavieHaloBounds.height()) * 0.22f;
+        canvas.drawRoundRect(mLavieHaloBounds, corner, corner, mLavieHaloPaint);
+        postInvalidateOnAnimation((int) mLavieHaloBounds.left - 2,
+                (int) mLavieHaloBounds.top - 2,
+                (int) Math.ceil(mLavieHaloBounds.right) + 2,
+                (int) Math.ceil(mLavieHaloBounds.bottom) + 2);
+    }
+
 
     /** Listener for {@link KeyboardActionListener}. */
     private KeyboardActionListener mKeyboardActionListener;
@@ -305,6 +365,7 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
     public void setKeyboard(@NonNull final Keyboard keyboard) {
         // Remove any pending messages, except dismissing preview and key repeat.
         mTimerHandler.cancelLongPressTimers();
+        clearLavieHalo();
         super.setKeyboard(keyboard);
         mKeyDetector.setKeyboard(
                 keyboard, -getPaddingLeft(), -getPaddingTop() + getVerticalCorrection());
@@ -361,6 +422,7 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
     public void onKeyPressed(@NonNull final Key key, final boolean withPreview) {
         key.onPressed();
         invalidateKey(key);
+        startLavieHalo(key);
 
         final Keyboard keyboard = getKeyboard();
         if (keyboard == null) {
@@ -472,6 +534,7 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
 
     @Override
     protected void onDetachedFromWindow() {
+        clearLavieHalo();
         super.onDetachedFromWindow();
         mDrawingPreviewPlacerView.removeAllViews();
     }
@@ -620,6 +683,7 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
     }
 
     public void closing() {
+        clearLavieHalo();
         cancelAllOngoingEvents();
         mPopupKeysKeyboardCache.clear();
     }
