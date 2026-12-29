@@ -9,6 +9,7 @@ on:
 #    paths:
 #      - 'app/**'
   pull_request:
+    branches-ignore: [lavie-type]
     paths:
       - 'app/src/main/java**'
   workflow_dispatch:

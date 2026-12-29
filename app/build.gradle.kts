@@ -6,6 +6,12 @@ plugins {
     kotlin("plugin.compose") version "2.4.0"
 }
 
+// Opt-in only: ordinary and release builds retain every supported ABI.
+val lavieTurbo = providers.gradleProperty("lavieTurbo")
+    .map { it.toBooleanStrict() }
+    .orElse(false)
+    .get()
+
 android {
     compileSdk = 37
 
@@ -17,7 +23,8 @@ android {
         versionName = "4.3-beta2"
         ndk {
             abiFilters.clear()
-            abiFilters.addAll(listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64"))
+            abiFilters.addAll(if (lavieTurbo) listOf("arm64-v8a")
+                else listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64"))
         }
         proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
