@@ -213,6 +213,7 @@ fun createCorrectionSettings(context: Context) = listOf(
                 onDismissRequest = { showConfirmDialog = false },
                 onConfirmed = {
                     prefs.edit { putBoolean(setting.key, false) }
+                    helium314.keyboard.latin.touch.HebrewTouchProfileStore.clearAll(context)
                 },
                 content = { Text(stringResource(R.string.disable_personalized_dicts_message)) }
             )

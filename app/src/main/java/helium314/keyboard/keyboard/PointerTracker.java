@@ -311,7 +311,7 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
     // Note that we need primaryCode argument because the keyboard may in shifted state and the
     // primaryCode is different from {@link Key#mKeyCode}.
     private void callListenerOnCodeInput(final Key key, final int primaryCode, final int x,
-            final int y, final long eventTime, final boolean isKeyRepeat) {
+            final int y, final long eventTime, final boolean isKeyRepeat, final boolean isPlainTap) {
         int keyCode = key.getCode();
         final boolean ignoreModifierKey = mIsInDraggingFinger && key.isModifier()
                 && keyCode != KeyCode.NUMPAD && keyCode != KeyCode.DPAD; // we allow these to be activated from sliding input
@@ -334,7 +334,11 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
                 sListener.onTextInput(key.getOutputText());
             } else if (code != KeyCode.NOT_SPECIFIED) {
                 if (mKeyboard.hasProximityCharsCorrection(code)) {
-                    sListener.onCodeInput(code, x, y, isKeyRepeat);
+                    if (isPlainTap && !isKeyRepeat && !altersCode) {
+                        sListener.onTapCodeInput(code, x, y);
+                    } else {
+                        sListener.onCodeInput(code, x, y, isKeyRepeat);
+                    }
                 } else {
                     sListener.onCodeInput(code, Constants.NOT_A_COORDINATE, Constants.NOT_A_COORDINATE, isKeyRepeat);
                 }
@@ -1139,7 +1143,7 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
                 && (currentKey.getCode() == currentRepeatingKeyCode) && !isInDraggingFinger) {
             return;
         }
-        detectAndSendKey(currentKey, mKeyX, mKeyY, eventTime);
+        detectAndSendKey(currentKey, mKeyX, mKeyY, eventTime, !isInDraggingFinger && !isInSlidingKeyInput);
         if (isInSlidingKeyInput) {
             callListenerOnFinishSlidingInput();
         }
@@ -1317,14 +1321,14 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
                 && y > key.getY() + key.getHeight() * 0.15 && y < key.getY() + key.getHeight() * 0.85;
     }
 
-    private void detectAndSendKey(final Key key, final int x, final int y, final long eventTime) {
+    private void detectAndSendKey(final Key key, final int x, final int y, final long eventTime, final boolean isPlainTap) {
         if (key == null) {
             callListenerOnCancelInput();
             return;
         }
 
         final int code = key.getCode();
-        callListenerOnCodeInput(key, code, x, y, eventTime, false);
+        callListenerOnCodeInput(key, code, x, y, eventTime, false, isPlainTap);
         callListenerOnRelease(key, code, false);
     }
 
@@ -1353,7 +1357,7 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
         final int nextRepeatCount = repeatCount + 1;
         startKeyRepeatTimer(nextRepeatCount);
         callListenerOnPressAndCheckKeyboardLayoutChange(key, repeatCount);
-        callListenerOnCodeInput(key, code, mKeyX, mKeyY, SystemClock.uptimeMillis(), true);
+        callListenerOnCodeInput(key, code, mKeyX, mKeyY, SystemClock.uptimeMillis(), true, false);
     }
 
     private void startKeyRepeatTimer(final int repeatCount) {
