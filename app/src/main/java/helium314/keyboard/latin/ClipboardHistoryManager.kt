@@ -178,8 +178,8 @@ class ClipboardHistoryManager(
     }
 
     private fun isClipSensitive(inputType: Int): Boolean {
-        ClipboardManagerCompat.getClipSensitivity(clipboardManager.primaryClip?.description)?.let { return it }
         return InputTypeUtils.isPasswordInputType(inputType)
+                || ClipboardManagerCompat.getClipSensitivity(clipboardManager.primaryClip?.description) == true
     }
 
     fun getClipboardSuggestionView(editorInfo: EditorInfo?, parent: ViewGroup?): View? {
@@ -189,6 +189,8 @@ class ClipboardHistoryManager(
 
         // get the content, or return null
         if (!latinIME.mSettings.current.mSuggestClipboardContent) return null
+        if (latinIME.mSettings.current.mIncognitoModeEnabled || latinIME.mSettings.current.mIsLocked) return null
+        if (isClipSensitive(editorInfo?.inputType ?: InputType.TYPE_NULL)) return null
         if (dontShowCurrentSuggestion) return null
         if (parent == null) return null
         val clipData = clipboardManager.primaryClip ?: return null

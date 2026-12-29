@@ -12,6 +12,8 @@ import helium314.keyboard.latin.common.FileUtils
 import helium314.keyboard.latin.common.LocaleUtils.constructLocale
 import helium314.keyboard.latin.common.loopOverCodePoints
 import helium314.keyboard.latin.define.DecoderSpecificConstants
+import helium314.keyboard.latin.makedict.CombinedInputOutput
+import helium314.keyboard.latin.makedict.DictIO
 import helium314.keyboard.latin.makedict.DictionaryHeader
 import helium314.keyboard.latin.makedict.UnsupportedFormatException
 import helium314.keyboard.latin.settings.SpacingAndPunctuations
@@ -143,12 +145,25 @@ object DictionaryInfoUtils {
     fun extractAssetsDictionary(dictionaryFileName: String, locale: Locale, context: Context): File? {
         val cacheDir = getCacheDirectoryForLocale(locale, context) ?: return null
         val targetFile = File(cacheDir, "${dictionaryFileName.substringBefore("_")}.dict")
+        val assetPath = ASSETS_DICTIONARY_FOLDER + File.separator + dictionaryFileName
         try {
-            FileUtils.copyStreamToNewFile(
-                context.assets.open(ASSETS_DICTIONARY_FOLDER + File.separator + dictionaryFileName),
-                targetFile
-            )
-        } catch (e: IOException) {
+            if (dictionaryFileName.endsWith(".combined")) {
+                // Compile a small bundled wordlist using the same encoder as the import dialog.
+                // The main dictionary is initialized off the input/UI thread.
+                val temporary = File.createTempFile("built-in-dict-", ".tmp", context.cacheDir)
+                try {
+                    val dictionary = context.assets.open(assetPath).bufferedReader(Charsets.UTF_8).use {
+                        CombinedInputOutput.readDictionaryCombined(it)
+                    }
+                    DictIO.writeBinaryDictionary(temporary.absolutePath, dictionary)
+                    if (!temporary.renameTo(targetFile)) throw IOException("Could not install compiled dictionary")
+                } finally {
+                    temporary.delete()
+                }
+            } else {
+                FileUtils.copyStreamToNewFile(context.assets.open(assetPath), targetFile)
+            }
+        } catch (e: Exception) {
             Log.e(TAG, "Could not extract assets dictionary $dictionaryFileName", e)
             return null
         }

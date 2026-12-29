@@ -16,6 +16,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Validate preview resources
+        run: python3 tools/lavie-type/check_preview.py
+
       - name: Set up JDK
         uses: actions/setup-java@v4
         with:
@@ -35,6 +38,9 @@ jobs:
         with:
           name: HeliBoard-debug
           path: app/build/outputs/apk/debug/*-debug*.apk
+
+      - name: Test Hebrew dictionary encoder
+        run: ./gradlew testRunTestsUnitTest --tests helium314.keyboard.latin.DictionaryTest
 
       - name: Archive reports for failed job
         uses: actions/upload-artifact@v4

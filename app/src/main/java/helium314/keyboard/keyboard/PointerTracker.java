@@ -988,7 +988,12 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
                     mInHorizontalSwipe = true;
                 }
                 mStartX += steps * deleteStep;
-                sListener.onMoveDeletePointer(steps);
+                // A left-side delete key selects by dragging right, while a right-side
+                // delete key retains the existing left-drag selection behavior.
+                final Key deleteKey = mCurrentKey;
+                final boolean leftSide = deleteKey != null && mKeyboard != null
+                        && deleteKey.getX() + deleteKey.getWidth() / 2 < mKeyboard.mOccupiedWidth / 2;
+                sListener.onMoveDeletePointer(leftSide ? -steps : steps);
             }
         }
     }

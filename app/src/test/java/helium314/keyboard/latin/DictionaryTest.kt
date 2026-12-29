@@ -11,6 +11,20 @@ import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class) // necessary because there is logging in writeBinaryDictionary
 class DictionaryTest {
+    @Test fun bundledHebrewStarterCompiles() {
+        val dict = DictIO.readCombinedDictionary("src/main/assets/dicts/main_he.combined")
+        assertTrue(dict.count() >= 324)
+        val first = dict.first { it.mWord == "אני" }
+        assertTrue(first.bigrams.any { it.mWord == "רוצה" })
+        val output = File.createTempFile("hebrew-starter-", ".dict")
+        try {
+            DictIO.writeBinaryDictionary(output.absolutePath, dict)
+            assertTrue(output.length() > 0L)
+        } finally {
+            output.delete()
+        }
+    }
+
     // this is mostly for checking internals
     @Test fun readCombined() {
         val dict = DictIO.readCombinedDictionary("src/test/resources/somelist.combined")
