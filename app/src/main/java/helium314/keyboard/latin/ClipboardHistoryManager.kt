@@ -72,6 +72,8 @@ class ClipboardHistoryManager(
     //  care about other clip items than first?
     private fun fetchPrimaryClip() {
         if (tempPrimaryClip) return // avoid updating history
+        if (Settings.getValues()?.mIncognitoModeEnabled == true) return
+        if (Settings.getValues()?.mIsLocked == true) return
         val clipData = clipboardManager.primaryClip ?: return
         if (clipData.itemCount == 0) return
         val clipItem = clipData.getItemAt(0) ?: return
