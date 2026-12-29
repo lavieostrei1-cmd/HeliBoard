@@ -29,12 +29,30 @@ assert layout[0][2]["label"] == "shift"
 assert sum(k.get("label") == "delete" for row in layout for k in row) == 1
 
 asset = src / "main/assets/dicts/main_he.combined"
-assert asset.read_bytes() == (ROOT / "lavie-assets/hebrew-starter.combined").read_bytes()
-lines = asset.read_text(encoding="utf-8").splitlines()
+lines = [line for line in asset.read_text(encoding="utf-8").splitlines() if not line.startswith("#")]
 assert lines[0].startswith("dictionary=main:he,locale=he,")
 words = [line.strip().split(",")[0][5:] for line in lines if line.strip().startswith("word=")]
 bigrams = [line.strip().split(",")[0][7:] for line in lines if line.strip().startswith("bigram=")]
-assert len(words) == len(set(words)) == 324
-assert len(bigrams) == 71 and set(bigrams) <= set(words)
+assert len(words) == len(set(words)) >= 20000
+assert len(bigrams) >= 2500 and set(bigrams) <= set(words)
 assert all(0 <= int(re.search(r",f=(\d+)", line)[1]) <= 255 for line in lines[1:] if line.strip())
-print("Preview static checks passed: app ID, providers, privacy defaults, Hebrew layout and starter dictionary.")
+seed = ROOT / "lavie-assets/hebrew-starter.combined"
+seed_words = [line.strip().split(",")[0][5:] for line in seed.read_text(encoding="utf-8").splitlines() if line.strip().startswith("word=")]
+assert set(seed_words) <= set(words)
+assert (src / "main/assets/lavie_licenses/hebrew-data.md").is_file()
+# The binary encoder expects conditional scores at least as large as the target's
+# unigram, before it compresses to four bits. Validate source-target integrity.
+freq = {}
+pairs = []
+left = None
+for line in lines[1:]:
+    entry = line.strip()
+    if entry.startswith("word="):
+        left, score = entry[5:].split(",f=")
+        freq[left] = int(score)
+    elif entry.startswith("bigram="):
+        right, score = entry[7:].split(",f=")
+        pairs.append((left, right, int(score)))
+assert len(pairs) == len(set((a,b) for a,b,_ in pairs))
+assert all(a in freq and b in freq and score >= freq[b] for a,b,score in pairs)
+print("Preview static checks passed: app ID, providers, privacy defaults, Hebrew layout and expanded dictionary.")

@@ -115,7 +115,7 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
         val firstOccurrenceOfTypedWordInSuggestions = SuggestedWordInfo.removeDupsAndTypedWord(capitalizedTypedWord, suggestionsContainer)
         makeFirstTwoSuggestionsNonEmoji(suggestionsContainer)
 
-        val (allowsToBeAutoCorrected, hasAutoCorrection) = shouldBeAutoCorrected(
+        val (allowsToBeAutoCorrected, nativeAutoCorrection) = shouldBeAutoCorrected(
             trailingSingleQuotesCount,
             capitalizedTypedWord,
             suggestionsContainer.firstOrNull(),
@@ -131,6 +131,20 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
             suggestionResults,
             firstOccurrenceOfTypedWordInSuggestions,
             typedWordFirstOccurrenceWordInfo
+        )
+        // Do not override valid Hebrew words just because a more frequent word
+        // was ranked higher. The native engine still supplies all suggestions.
+        // Only consult dictionary validity when native scoring would auto-correct.
+        val firstCandidate = suggestionsContainer.firstOrNull()
+        val hasAutoCorrection = nativeAutoCorrection && (
+            firstCandidate == null
+            || firstCandidate.isKindOf(SuggestedWordInfo.KIND_WHITELIST)
+            || firstCandidate.isKindOf(SuggestedWordInfo.KIND_SHORTCUT)
+            || !HebrewCorrectionPolicy.isPlainHebrew(capitalizedTypedWord)
+            || !HebrewCorrectionPolicy.isPlainHebrew(firstCandidate.word)
+            || (!mDictionaryFacilitator.isValidSpellingWord(capitalizedTypedWord)
+                && HebrewCorrectionPolicy.allowUnknownCorrection(
+                    capitalizedTypedWord, firstCandidate.word, keyboard.mId.subtype.mainLayoutName))
         )
         val typedWordInfo = SuggestedWordInfo(typedWordString, "", SuggestedWordInfo.MAX_SCORE,
             SuggestedWordInfo.KIND_TYPED, typedWordFirstOccurrenceWordInfo?.sourceDict ?: Dictionary.DICTIONARY_USER_TYPED,
